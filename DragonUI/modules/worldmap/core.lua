@@ -25,12 +25,16 @@ WM.PANEL_W = 330
 WM.FRAME_X, WM.FRAME_Y = 16, 12
 WM.DETAIL_W, WM.DETAIL_H = 1002, 668
 local WINDOWED_CANVAS_W = 697
--- Kept clear of the action bars and the screen's right edge when maximized.
+local MIN_WINDOWED_SCALE, MAX_WINDOWED_SCALE = 0.6, 1.8
+-- Minimal margin when maximized to full screen; legacy margins when maximizeFullscreen is off.
+local FULL_MARGIN_X, FULL_MARGIN_Y = 6, 6
+-- Kept clear of the action bars and the screen's right edge when maximizeFullscreen is off.
 local MAX_BOTTOM_MARGIN, MAX_RIGHT_MARGIN = 96, 24
 local MAP_REPLACERS = { "Mapster" }
 local PORTRAIT = "Interface\\QuestFrame\\UI-QuestLog-BookIcon"
 local ROCK = addon._dir .. "UI\\ui-background-rock"
-local BASE_LEVEL = 10
+-- Above canvas pins (WORLDMAP_POI_FRAMELEVEL + 102 = 202, pfQuest arrow = 255) in shared HIGH strata.
+local BASE_LEVEL = 260
 
 local function CP()
     return addon.CharacterPanel
@@ -103,17 +107,45 @@ end
 -- GEOMETRY
 -- ============================================================================
 
+local function isFullscreenMaximize()
+    return WM:Config().maximizeFullscreen ~= false
+end
+
+local function getWindowedScale()
+    local s = tonumber(WM:Config().windowedScale) or 1
+    return math.max(MIN_WINDOWED_SCALE, math.min(MAX_WINDOWED_SCALE, s))
+end
+
+local function maxCanvasSize(fullScreen)
+    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+    local panel = WM.PanelShown() and WM.PANEL_W or 0
+    local w, h
+    if fullScreen then
+        h = sh - FULL_MARGIN_Y * 2 - WM.SPACER_H - WM.INSET_B
+        w = sw - FULL_MARGIN_X * 2 - WM.INSET_L - WM.INSET_R - panel
+    else
+        local top = -(UIParent:GetAttribute("TOP_OFFSET") or -104)
+        h = sh - top - WM.FRAME_Y - WM.SPACER_H - WM.INSET_B - MAX_BOTTOM_MARGIN
+        w = sw - WM.FRAME_X - WM.INSET_L - WM.INSET_R - panel - MAX_RIGHT_MARGIN
+    end
+    local scale = math.max(math.min(h / WM.DETAIL_H, w / WM.DETAIL_W), 0.4)
+    return math.floor(WM.DETAIL_W * scale), math.floor(WM.DETAIL_H * scale)
+end
+
 local function canvasSize()
     if WM:Config().maximized then
-        local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-        local panel = WM.PanelShown() and WM.PANEL_W or 0
-        local top = -(UIParent:GetAttribute("TOP_OFFSET") or -104)
-        local h = sh - top - WM.FRAME_Y - WM.SPACER_H - WM.INSET_B - MAX_BOTTOM_MARGIN
-        local w = sw - WM.FRAME_X - WM.INSET_L - WM.INSET_R - panel - MAX_RIGHT_MARGIN
-        local scale = math.max(math.min(h / WM.DETAIL_H, w / WM.DETAIL_W), WINDOWED_CANVAS_W / WM.DETAIL_W)
-        return math.floor(WM.DETAIL_W * scale), math.floor(WM.DETAIL_H * scale)
+        local full = isFullscreenMaximize()
+        local mw, mh = maxCanvasSize(full)
+        if not full and mw < WINDOWED_CANVAS_W then
+            mw = WINDOWED_CANVAS_W
+            mh = math.floor(WINDOWED_CANVAS_W * WM.DETAIL_H / WM.DETAIL_W + 0.5)
+        end
+        return mw, mh
     end
-    return WINDOWED_CANVAS_W, math.floor(WINDOWED_CANVAS_W * WM.DETAIL_H / WM.DETAIL_W + 0.5)
+    local desiredW = math.floor(WINDOWED_CANVAS_W * getWindowedScale() + 0.5)
+    local maxW = maxCanvasSize(true)
+    local w = math.min(desiredW, maxW)
+    return w, math.floor(w * WM.DETAIL_H / WM.DETAIL_W + 0.5)
 end
 
 -- Both passes write implicitly protected frames, so both are combat-deferred.
@@ -168,14 +200,32 @@ local function layoutChrome()
     WM.border:SetSize(w, h)
     local panel = WM.PanelShown() and WM.PANEL_W or 0
     WM.spacer:SetPoint("BOTTOMRIGHT", WM.border, "TOPRIGHT", -(WM.INSET_R + panel), -WM.SPACER_H)
-    WM.sideToggle:SetPoint("BOTTOMRIGHT", WM.border, "BOTTOMRIGHT", -(WM.INSET_R + panel + 5), WM.INSET_B + 5)
+    local toggleOffset = WM.PanelShown() and (WM.INSET_R + panel + 5) or (WM.INSET_R + 22)
+    WM.sideToggle:ClearAllPoints()
+    WM.sideToggle:SetPoint("BOTTOMRIGHT", WM.border, "BOTTOMRIGHT", -toggleOffset, WM.INSET_B + 5)
+    if WM.sideShadow then
+        WM.sideShadow:ClearAllPoints()
+        WM.sideShadow:SetPoint("BOTTOMRIGHT", WM.border, "BOTTOMRIGHT", -(WM.INSET_R + panel), WM.INSET_B)
+    end
     if WM.OnLayout then WM.OnLayout() end
+end
+
+local function placeCentered(w, h)
+    local f = WorldMapFrame
+    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+    local x = math.floor((sw - w) * 0.5 + 0.5) - WM.FRAME_X
+    local y = -math.floor((sh - h) * 0.5 + 0.5) + WM.FRAME_Y
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
 end
 
 local function layoutWindow()
     local w, h = windowSize()
     WorldMapFrame:SetSize(WM.FRAME_X + w, WM.FRAME_Y + h)
     layoutChrome()
+    if WM:Config().maximized and isFullscreenMaximize() and WORLDMAP_SETTINGS.advanced then
+        placeCentered(w, h)
+    end
 end
 
 function WM.Layout(canvasChanged)
@@ -264,6 +314,47 @@ local function savePosition()
     WM:Config().position = { x = f:GetLeft(), y = f:GetTop() - UIParent:GetHeight() }
 end
 
+local HIGHER_STRATA = {
+    DIALOG = true,
+    FULLSCREEN_DIALOG = true,
+    TOOLTIP = true,
+}
+
+local MAP_TOOLTIPS = {
+    "WorldMapTooltip",
+    "WorldMapCompareTooltip1",
+    "WorldMapCompareTooltip2",
+    "WorldMapCompareTooltip3",
+}
+
+local function ensureWindowedStrata()
+    if not WM.IsWindowed() or InCombatLockdown() then return end
+    local f = WorldMapFrame
+    if f:GetFrameStrata() ~= "HIGH" then
+        -- SetFrameStrata propagates to children; preserve tooltip/dialog children above HIGH.
+        local saved = {}
+        for _, child in ipairs({ f:GetChildren() }) do
+            local s = child.GetFrameStrata and child:GetFrameStrata()
+            if s and HIGHER_STRATA[s] then
+                saved[child] = s
+            end
+        end
+        f:SetFrameStrata("HIGH")
+        for child, s in pairs(saved) do
+            child:SetFrameStrata(s)
+        end
+    end
+    for _, name in ipairs(MAP_TOOLTIPS) do
+        local tip = _G[name]
+        if tip and tip:GetFrameStrata() ~= "TOOLTIP" then
+            tip:SetFrameStrata("TOOLTIP")
+        end
+    end
+    if f.SetClampRectInsets then
+        f:SetClampRectInsets(WM.FRAME_X, 0, -WM.FRAME_Y, 0)
+    end
+end
+
 function WM.Place()
     -- Interface Options' Okay re-applies the advanced-map CVar, reaching here mid-combat via SetMiniMode.
     if InCombatLockdown() then
@@ -272,7 +363,13 @@ function WM.Place()
     end
     local f = WorldMapFrame
     f:SetMovable(true)
+    ensureWindowedStrata()
     if not WORLDMAP_SETTINGS.advanced then return end
+    if WM:Config().maximized and isFullscreenMaximize() and canvasW then
+        local w, h = windowSize()
+        placeCentered(w, h)
+        return
+    end
     local position = WM:Config().position
     f:ClearAllPoints()
     if position then
@@ -355,7 +452,9 @@ local function buildChrome()
         dragging = nil
         titleBar:SetScript("OnUpdate", nil)
         f:StopMovingOrSizing()
-        savePosition()
+        if not (WM:Config().maximized and isFullscreenMaximize()) then
+            savePosition()
+        end
         -- Blizzard recomputes the blob hit box when this is nil.
         WorldMapBlobFrame.xRatio = nil
         if WM.RefreshBlobs then WM.RefreshBlobs() end
@@ -384,6 +483,7 @@ local function buildChrome()
 
     WM.maxMin = WM.BuildMaxMinButton(border, close)
     WM.sideToggle = WM.BuildSideToggle(border)
+    WM.resizeGrip = WM.BuildResizeGrip(border)
 end
 
 local function chromeAlpha(opacity)
@@ -395,6 +495,24 @@ end
 -- ============================================================================
 -- CONTROLS
 -- ============================================================================
+
+local sizeNotifyQueued
+local function notifySizeOptions()
+    addon.core:SendMessage("DRAGONUI_WINDOW_SETTING_CHANGED", "worldmap")
+end
+
+local function queueSizeNotify()
+    if sizeNotifyQueued then return end
+    sizeNotifyQueued = true
+    addon:After(0.2, function()
+        sizeNotifyQueued = nil
+        notifySizeOptions()
+    end)
+end
+
+local function formatPercent(value)
+    return math.floor(value * 100 + 0.5) .. "%"
+end
 
 local function setButtonState(button, atlas)
     button:GetNormalTexture():SetAtlasTexture(atlas)
@@ -414,8 +532,8 @@ function WM.BuildMaxMinButton(border, close)
     button:GetHighlightTexture():SetAtlasTexture("redbutton-highlight")
     button:GetHighlightTexture():SetBlendMode("ADD")
 
-    local function refresh()
-        setButtonState(button, WM:Config().maximized and "redbutton-condense" or "redbutton-expand")
+    function button:Refresh()
+        setButtonState(self, WM:Config().maximized and "redbutton-condense" or "redbutton-expand")
     end
     button:SetScript("OnClick", function()
         -- Rescaling the canvas writes the protected blob frame; the client refuses that in combat.
@@ -424,8 +542,11 @@ function WM.BuildMaxMinButton(border, close)
             return
         end
         WM:Config().maximized = not WM:Config().maximized
-        refresh()
+        button:Refresh()
         WM.Layout(true)
+        if not WM:Config().maximized then
+            WM.Place()
+        end
     end)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
@@ -433,7 +554,7 @@ function WM.BuildMaxMinButton(border, close)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    refresh()
+    button:Refresh()
     return button
 end
 
@@ -449,7 +570,8 @@ function WM.BuildSideToggle(border)
     -- On the frame like its left twin, not the button: the button's level put it over the bottom rail.
     local shadow = border:CreateTexture(nil, "ARTWORK")
     shadow:SetAtlasTexture("mapcornershadow-right", true)
-    shadow:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 5, -5)
+    shadow:SetPoint("BOTTOMRIGHT", border, "BOTTOMRIGHT", -WM.INSET_R, WM.INSET_B)
+    WM.sideShadow = shadow
 
     -- No highlight cell in the sheet, so the arrow brightens itself and follows the pressed art.
     function button:SetHighlightArt(pressed)
@@ -478,6 +600,145 @@ function WM.BuildSideToggle(border)
     return button
 end
 
+function WM.BuildResizeGrip(border)
+    local grip = CreateFrame("Button", "DragonUIWorldMapResizeGrip", border)
+    grip:SetSize(18, 18)
+    grip:SetPoint("BOTTOMRIGHT", border, "BOTTOMRIGHT", -2, 2)
+    grip:SetFrameLevel(BASE_LEVEL + 10)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:EnableMouse(true)
+
+    local resizing, startX, startY, startW, uiScale
+    local aspect = WM.DETAIL_W / WM.DETAIL_H
+
+    local function stopResize()
+        if not resizing then return end
+        resizing = nil
+        grip:SetScript("OnUpdate", nil)
+        if not InCombatLockdown() then
+            WorldMapBlobFrame.xRatio = nil
+            if WM.RefreshBlobs then WM.RefreshBlobs() end
+        end
+        notifySizeOptions()
+        addon.Menu.Refresh()
+    end
+
+    local function updateResize()
+        if InCombatLockdown() or not IsMouseButtonDown("LeftButton") then
+            stopResize()
+            return
+        end
+        local cx, cy = GetCursorPosition()
+        local dx = (cx - startX) / uiScale
+        local dy = (startY - cy) / uiScale
+        local deltaW = (math.abs(dx) >= math.abs(dy * aspect)) and dx or (dy * aspect)
+        local maxW = maxCanvasSize(true)
+        local minW = math.floor(WINDOWED_CANVAS_W * MIN_WINDOWED_SCALE + 0.5)
+        local targetW = math.max(minW, math.min(maxW, math.floor(startW + deltaW + 0.5)))
+        if targetW == canvasW then return end
+        local newScale = math.max(MIN_WINDOWED_SCALE, math.min(MAX_WINDOWED_SCALE, targetW / WINDOWED_CANVAS_W))
+        WM:Config().windowedScale = math.floor(newScale * 100 + 0.5) / 100
+        WM.Layout(true)
+        if WM.RedrawBlobs then WM.RedrawBlobs() end
+    end
+
+    grip:SetScript("OnMouseDown", function(_, button)
+        if not WM.IsWindowed() then return end
+        if InCombatLockdown() then
+            UIErrorsFrame:AddMessage(ERR_NOT_IN_COMBAT, 1.0, 0.1, 0.1, 1.0)
+            return
+        end
+        if button == "RightButton" then
+            WM:Config().maximized = false
+            WM:Config().windowedScale = 1
+            if WM.maxMin and WM.maxMin.Refresh then WM.maxMin:Refresh() end
+            WM.Layout(true)
+            WM.Place()
+            notifySizeOptions()
+            addon.Menu.Refresh()
+            return
+        end
+        if button ~= "LeftButton" then return end
+        -- Dragging the grip from maximized mode seamlessly switches to custom windowed sizing without jumping.
+        if WM:Config().maximized then
+            local f = WorldMapFrame
+            local left, top = f:GetLeft(), f:GetTop()
+            WM:Config().maximized = false
+            WM:Config().windowedScale = math.max(MIN_WINDOWED_SCALE,
+                math.min(MAX_WINDOWED_SCALE, math.floor((canvasW / WINDOWED_CANVAS_W) * 100 + 0.5) / 100))
+            if left and top then
+                WM:Config().position = { x = left, y = top - UIParent:GetHeight() }
+            end
+            if WM.maxMin and WM.maxMin.Refresh then WM.maxMin:Refresh() end
+        end
+        resizing = true
+        startX, startY = GetCursorPosition()
+        startW = canvasW or WINDOWED_CANVAS_W
+        uiScale = UIParent:GetEffectiveScale()
+        grip:SetScript("OnUpdate", updateResize)
+    end)
+
+    grip:SetScript("OnMouseUp", stopResize)
+    grip:SetScript("OnHide", stopResize)
+    grip:RegisterEvent("PLAYER_REGEN_DISABLED")
+    grip:SetScript("OnEvent", stopResize)
+
+    grip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText(L["Resize Map"], 1, 1, 1)
+        GameTooltip:AddLine(L["Drag to resize. Right-click to reset."], 0.8, 0.8, 0.8)
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return grip
+end
+
+function WM.RefreshSize()
+    if not WM.border or not WM.IsWindowed() then return end
+    if WM.maxMin and WM.maxMin.Refresh then WM.maxMin:Refresh() end
+    WM.Layout(true)
+    if not (WM:Config().maximized and isFullscreenMaximize()) then
+        WM.Place()
+    end
+end
+
+function WM.AddSizeEntries(entries)
+    entries[#entries + 1] = { isDivider = true }
+    entries[#entries + 1] = {
+        text = L["Maximize to Full Screen"],
+        checked = isFullscreenMaximize,
+        keepShown = true,
+        func = function()
+            WM:Config().maximizeFullscreen = not isFullscreenMaximize()
+            WM.RefreshSize()
+            notifySizeOptions()
+        end,
+    }
+    entries[#entries + 1] = {
+        text = L["Windowed Map Scale"],
+        slider = {
+            min = MIN_WINDOWED_SCALE, max = MAX_WINDOWED_SCALE, step = 0.05, format = formatPercent,
+            get = getWindowedScale,
+            set = function(value)
+                if InCombatLockdown() then
+                    UIErrorsFrame:AddMessage(ERR_NOT_IN_COMBAT, 1.0, 0.1, 0.1, 1.0)
+                    return
+                end
+                WM:Config().windowedScale = value
+                if WM:Config().maximized then
+                    WM:Config().maximized = false
+                    if WM.maxMin and WM.maxMin.Refresh then WM.maxMin:Refresh() end
+                    WM.Place()
+                end
+                WM.Layout(true)
+                queueSizeNotify()
+            end,
+        },
+    }
+end
+
 function WM.PanelShown()
     return WM:Config().questLog ~= false
 end
@@ -492,7 +753,7 @@ function WM.SetPanelShown(shown)
     WM:Config().questLog = shown and true or false
     WM.sideToggle:Refresh()
     if WM.SetQuestLogShown then WM.SetQuestLogShown(shown) end
-    WM.Layout(WM:Config().maximized)
+    WM.Layout(WM:Config().maximized or (not InCombatLockdown() and getWindowedScale() > 1))
 end
 
 -- ============================================================================
@@ -512,12 +773,17 @@ local function onWindowedChanged()
         retireBlizzardWidgets()
         WM.Place()
         -- Both size toggles re-anchor the close button to the chrome they just showed.
+        WorldMapFrameCloseButton:SetFrameStrata("HIGH")
+        WorldMapFrameCloseButton:SetFrameLevel(WM.border:GetFrameLevel() + 5)
         WorldMapFrameCloseButton:ClearAllPoints()
         WorldMapFrameCloseButton:SetPoint("TOPRIGHT", WM.border, "TOPRIGHT", 1, 0)
         WM.Layout(true)
     else
         WM.border:Hide()
         WM.ground:Hide()
+        if not InCombatLockdown() then
+            WorldMapFrameCloseButton:SetFrameStrata(WorldMapFrame:GetFrameStrata())
+        end
         -- Blizzard never touches this scale, so our canvas compensation would follow it into fullscreen.
         scaleArrows(1)
         -- No canvas layout runs fullscreen, so the pins take Blizzard's scale here.
@@ -539,9 +805,15 @@ local function installHooks()
         end
     end)
     hooksecurefunc("WorldMapFrame_SetOpacity", chromeAlpha)
+    WorldMapFrame:HookScript("OnShow", function()
+        if WM.IsWindowed() and not InCombatLockdown() then
+            ensureWindowedStrata()
+            WorldMapFrame:Raise()
+        end
+    end)
 
     local function relayout()
-        if WM:Config().maximized then WM.Layout(true) end
+        if WM.IsWindowed() then WM.Layout(true) end
     end
     local events = CreateFrame("Frame")
     events:RegisterEvent("DISPLAY_SIZE_CHANGED")
@@ -619,6 +891,7 @@ function addon.RefreshWorldMapSystem()
     WM.RefreshCoords()
     WM.RefreshGroupPins()
     WM.RefreshFade()
+    WM.RefreshSize()
 end
 
 -- Hooks and reparented widgets cannot be undone in-session, so a disable waits for the reload.

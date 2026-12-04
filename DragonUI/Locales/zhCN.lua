@@ -762,6 +762,10 @@ L["World map module disabled: %s replaces the same map frame."] = "世界地图�
 L["Cursor"] = "光标"
 L["Show Zone Levels"] = "显示区域等级"
 L["Show Map Coordinates"] = "显示地图坐标"
+L["Resize Map"] = "调整地图大小"
+L["Drag to resize. Right-click to reset."] = "拖动调整大小，右键点击重置默认大小。"
+L["Maximize to Full Screen"] = "最大化铺满全屏"
+L["Windowed Map Scale"] = "窗口化地图缩放"
 
 -- Level Up Enhance Module
 L["LevelUpFrame"] = "Level Up"

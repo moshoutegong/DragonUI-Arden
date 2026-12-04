@@ -68,6 +68,46 @@ local function BuildWorldmapTab(scroll)
         disabled = function() return not IsEnabled("worldmap") end,
         requiresReload = false,
     })
+
+    C:AddToggle(mainSection, {
+        label = LO["Maximize to Full Screen"],
+        desc = LO["Expand the maximized world map to fill the screen and center it instead of leaving space for action bars."],
+        getFunc = function() return GetModuleField("worldmap", "maximizeFullscreen") ~= false end,
+        setFunc = function(val)
+            EnsureModuleTable("worldmap").maximizeFullscreen = val
+            if addon.WorldMap and addon.WorldMap.RefreshSize then
+                addon.WorldMap.RefreshSize()
+            elseif addon.RefreshWorldMapSystem then
+                addon.RefreshWorldMapSystem()
+            end
+            addon.Menu.Refresh()
+        end,
+        disabled = function() return not IsEnabled("worldmap") end,
+        requiresReload = false,
+    })
+
+    C:AddSlider(mainSection, {
+        label = LO["Windowed Map Scale"],
+        desc = LO["Adjust the size of the windowed world map. You can also drag the bottom-right corner of the map or right-click it to reset."],
+        dbPath = "modules.worldmap.windowedScale",
+        min = 0.6,
+        max = 1.8,
+        step = 0.05,
+        default = 1,
+        isPercent = true,
+        width = 200,
+        callback = function()
+            local wm = EnsureModuleTable("worldmap")
+            if wm.maximized then wm.maximized = false end
+            if addon.WorldMap and addon.WorldMap.RefreshSize then
+                addon.WorldMap.RefreshSize()
+            elseif addon.RefreshWorldMapSystem then
+                addon.RefreshWorldMapSystem()
+            end
+            addon.Menu.Refresh()
+        end,
+        disabled = function() return not IsEnabled("worldmap") end,
+    })
 end
 
 Panel:RegisterTab("worldmap", LO["World Map"], BuildWorldmapTab, 16)

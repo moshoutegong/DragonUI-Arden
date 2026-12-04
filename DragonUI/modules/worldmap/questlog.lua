@@ -929,6 +929,7 @@ local function buildSearch()
             },
         }
         WM.AddFadeEntries(entries)
+        if WM.AddSizeEntries then WM.AddSizeEntries(entries) end
         WM.AddGroupPinEntries(entries)
         addon.Menu.Open(self, entries)
     end)

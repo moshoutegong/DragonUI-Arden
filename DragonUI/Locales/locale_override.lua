@@ -3,11 +3,10 @@
 local addon = select(2, ...)
 if not addon then return end
 
--- Set of locales DragonUI ships translations for.
+-- Set of locales loaded by Load_Locales.xml (only enUS base + zhCN).
 local SUPPORTED = {
-    enUS = true, esES = true, esMX = true, ptBR = true,
-    deDE = true, frFR = true, ruRU = true,
-    zhCN = true, zhTW = true, koKR = true,
+    enUS = true,
+    zhCN = true,
 }
 
 -- Default UI language when no preference is stored (SavedVariables locale = nil/"auto")

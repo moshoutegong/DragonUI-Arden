@@ -775,6 +775,10 @@ L["World map module disabled: %s replaces the same map frame."] = true
 L["Cursor"] = true
 L["Show Zone Levels"] = true
 L["Show Map Coordinates"] = true
+L["Resize Map"] = true
+L["Drag to resize. Right-click to reset."] = true
+L["Maximize to Full Screen"] = true
+L["Windowed Map Scale"] = true
 
 -- Level Up Enhance Module
 L["LevelUpFrame"] = "Level Up"

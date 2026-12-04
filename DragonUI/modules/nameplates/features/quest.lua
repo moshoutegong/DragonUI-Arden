@@ -143,12 +143,10 @@ local function RebuildObjectiveIndex()
     wipe(objectiveTypeIndex)
     wipe(killNameIndex)
     wipe(killDescList)
-    local selection = GetQuestLogSelection()
     local numEntries = GetNumQuestLogEntries()
     for i = 1, numEntries do
         local _, _, _, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
         if not isHeader and not isComplete then
-            SelectQuestLogEntry(i)
             local numObj = GetNumQuestLeaderBoards(i)
             for o = 1, numObj do
                 local desc, objType, finished = GetQuestLogLeaderBoard(o, i)
@@ -174,7 +172,6 @@ local function RebuildObjectiveIndex()
             end
         end
     end
-    SelectQuestLogEntry(selection)
     indexBuilt = true
 end
 
@@ -397,12 +394,10 @@ local function RebuildLootIndex()
         wipe(staticLootCache)
         lootCacheProviderId = prov.id
     end
-    local selection = GetQuestLogSelection()
     local numEntries = GetNumQuestLogEntries()
     for i = 1, numEntries do
         local _, _, _, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
         if not isHeader and not isComplete and questID and questID > 0 then
-            SelectQuestLogEntry(i)
             local hasIncompleteLoot = false
             local numObj = GetNumQuestLeaderBoards(i)
             for o = 1, numObj do
@@ -435,7 +430,6 @@ local function RebuildLootIndex()
             end
         end
     end
-    SelectQuestLogEntry(selection)
     if lootProviderNotReady then StartLootRetry() end
 end
 

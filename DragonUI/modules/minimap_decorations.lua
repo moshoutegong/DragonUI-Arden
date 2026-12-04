@@ -717,7 +717,7 @@ local function ApplyPresetLayers(preset, opacity, scaleMultiplier)
     return hasRotations
 end
 
-local updateInterval = 1 / 60
+local updateInterval = 1 / 30
 local elapsedSinceUpdate = 0
 local function UpdateRotations(_, elapsed)
     elapsedSinceUpdate = elapsedSinceUpdate + elapsed

@@ -589,13 +589,18 @@ local host = NP.module.comboTargetPlate._comboHost
     end
 
     -- 9. Periodic resync (CVars, caches).
+    -- New plates are already caught immediately by the child-count check above;
+    -- only run the fallback WorldFrame full scan every 4th interval (~1s) instead of 4 Hz.
     NP.module.scanElapsed = NP.module.scanElapsed + elapsed
     if NP.module.scanElapsed >= C.SCAN_INTERVAL then
         NP.module.scanElapsed = 0
         E.UpdateInstanceContext()
         E.SyncConfigSnapshot(true)
         local expiredGUIDs = NP.auras.CleanExpiredAuras()
-        E.QueueFunction(NP.lifecycle.ScanNameplates)
+        NP.module._fallbackScanCount = ((NP.module._fallbackScanCount or 0) + 1) % 4
+        if NP.module._fallbackScanCount == 0 then
+            E.QueueFunction(NP.lifecycle.ScanNameplates)
+        end
         NP.gather.RefreshExpiredAuraPlates(expiredGUIDs, "scan_interval")
     end
 end
