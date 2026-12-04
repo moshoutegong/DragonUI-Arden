@@ -1,6 +1,6 @@
 # DragonUI-Arden
 
-面向 Arden（飞升）客户端的 DragonUI 整合版，基于 DragonUI CoA 4.1.1（当前版本：`4.1.1-Arden.9`）。
+面向 Arden（飞升）客户端的 DragonUI 整合版，基于 DragonUI CoA 4.1.1（当前版本：`4.1.1-Arden.10`）。
 - DragonUI CoA 4.1.1 上游版本：https://github.com/moshoutegong/DragonUI-CoA-CN
 - **推荐搭配任务与 NPC 中文数据库**：[pfQuest-CoA-ArdenWoW](https://github.com/moshoutegong/pfQuest-CoA-ArdenWoW)（`https://github.com/moshoutegong/pfQuest-CoA-ArdenWoW`）
 

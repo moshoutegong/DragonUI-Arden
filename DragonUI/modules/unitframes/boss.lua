@@ -570,7 +570,16 @@ local function ReskinBossFrame(wrapperFrame, bossFrame, bossIndex)
         if bg then bg:SetVertexColor(UnitSelectionColor(unit)) end
 
         local name = _G[fn .. "TextureFrameName"]
-        if name then name:SetText(GetUnitName(unit)) end
+        if name then
+            local displayName = GetUnitName(unit)
+            local nl = _G.pfCoA and _G.pfCoA.nativeLocale
+            if nl and type(nl.unitChineseName) == "function" then
+                displayName = nl.unitChineseName(unit, displayName) or displayName
+            elseif _G.HM_pfQuest and type(_G.HM_pfQuest.UnitToCN) == "function" and not UnitIsPlayer(unit) then
+                displayName = _G.HM_pfQuest:UnitToCN(displayName) or displayName
+            end
+            name:SetText(displayName)
+        end
 
         local level = _G[fn .. "TextureFrameLevelText"]
         local highLevel = _G[fn .. "TextureFrameHighLevelTexture"]

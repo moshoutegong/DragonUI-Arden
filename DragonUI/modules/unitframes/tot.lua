@@ -13,14 +13,136 @@ local UNIT = "targettarget"
 local CVAR = "showTargetOfTarget"
 local nativeFrame = TargetFrameToT
 local frame = CreateFrame("Button", "DragonUIToTFrame", UIParent, "SecureUnitButtonTemplate")
+-- Match TargetFrame's LOW strata so ToTBG on frame never draws over LOW-strata health/power bars.
+frame:SetFrameStrata((TargetFrame and TargetFrame:GetFrameStrata()) or "LOW")
+frame:SetFrameLevel(((TargetFrame and TargetFrame:GetFrameLevel()) or 1) + 4)
 frame:SetSize(93, 47)
 frame:SetAttribute("unit", UNIT)
 frame:SetAttribute("*type1", "target")
+frame:SetAttribute("*type2", "menu")
 frame:RegisterForClicks("AnyUp")
 frame.unit = UNIT
 frame:SetScript("OnEnter", UnitFrame_OnEnter)
 frame:SetScript("OnLeave", UnitFrame_OnLeave)
 frame:Hide()
+
+local function GetDisplayUnitName(unit)
+    local raw = UnitName(unit)
+    if not raw or raw == "" or UnitIsPlayer(unit) then
+        return raw
+    end
+    local nl = _G.pfCoA and _G.pfCoA.nativeLocale
+    if nl and type(nl.unitChineseName) == "function" then
+        local zh = nl.unitChineseName(unit, raw)
+        if zh and zh ~= "" then return zh end
+    end
+    local hm = _G.HM_pfQuest
+    if hm and type(hm.UnitToCN) == "function" then
+        local zh = hm:UnitToCN(raw)
+        if zh and zh ~= "" then return zh end
+    end
+    return raw
+end
+
+-- Taint-free right-click menu (avoids Blizzard's protected SET_FOCUS popup).
+local totDropdown
+local RAID_ICON_TEX = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+
+local function RaidIconString(index)
+    local left = ((index - 1) % 4) * 16
+    local top = math.floor((index - 1) / 4) * 16
+    return string.format(
+        "|T%s:16:16:0:0:64:64:%d:%d:%d:%d|t",
+        RAID_ICON_TEX, left, left + 16, top, top + 16)
+end
+
+local function InitializeToTMenu(self, level)
+    local unit = self.unit or UNIT
+    if not UnitExists(unit) then return end
+    level = level or 1
+
+    if level == 1 then
+        local title = UIDropDownMenu_CreateInfo()
+        title.text = GetDisplayUnitName(unit) or UnitName(unit) or ""
+        title.isTitle = true
+        title.notCheckable = true
+        UIDropDownMenu_AddButton(title, level)
+
+        if UnitIsPlayer(unit) and not UnitIsUnit(unit, "player") and UnitIsFriend("player", unit) then
+            local targetName = UnitName(unit)
+            if targetName then
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = WHISPER
+                info.notCheckable = true
+                info.func = function() ChatFrame_SendTell(targetName) end
+                UIDropDownMenu_AddButton(info, level)
+
+                info = UIDropDownMenu_CreateInfo()
+                info.text = INVITE
+                info.notCheckable = true
+                info.func = function() InviteUnit(targetName) end
+                UIDropDownMenu_AddButton(info, level)
+            end
+
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = TRADE
+            info.notCheckable = true
+            info.func = function() TradeUnit(unit) end
+            UIDropDownMenu_AddButton(info, level)
+
+            info = UIDropDownMenu_CreateInfo()
+            info.text = FOLLOW
+            info.notCheckable = true
+            info.func = function() FollowUnit(unit) end
+            UIDropDownMenu_AddButton(info, level)
+
+            info = UIDropDownMenu_CreateInfo()
+            info.text = INSPECT
+            info.notCheckable = true
+            info.func = function() InspectUnit(unit) end
+            UIDropDownMenu_AddButton(info, level)
+        end
+
+        local raidInfo = UIDropDownMenu_CreateInfo()
+        raidInfo.text = RAID_TARGET_ICON
+        raidInfo.hasArrow = true
+        raidInfo.notCheckable = true
+        raidInfo.func = function() end
+        UIDropDownMenu_AddButton(raidInfo, level)
+
+        local cancelInfo = UIDropDownMenu_CreateInfo()
+        cancelInfo.text = CANCEL
+        cancelInfo.notCheckable = true
+        cancelInfo.func = function() CloseDropDownMenus() end
+        UIDropDownMenu_AddButton(cancelInfo, level)
+
+    elseif level == 2 then
+        for i = 1, 8 do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = RaidIconString(i)
+            info.notCheckable = true
+            info.func = function() SetRaidTargetIcon(unit, i) end
+            UIDropDownMenu_AddButton(info, level)
+        end
+
+        local info = UIDropDownMenu_CreateInfo()
+        info.text = RAID_TARGET_NONE
+        info.notCheckable = true
+        info.func = function() SetRaidTargetIcon(unit, 0) end
+        UIDropDownMenu_AddButton(info, level)
+    end
+end
+
+frame.menu = function(self, unit)
+    if not UnitExists(unit or UNIT) then return end
+    if not totDropdown then
+        totDropdown = CreateFrame("Frame", "DragonUIToTDropdown", UIParent, "UIDropDownMenuTemplate")
+        totDropdown:SetID(1)
+        UIDropDownMenu_Initialize(totDropdown, InitializeToTMenu, "MENU")
+    end
+    totDropdown.unit = unit or UNIT
+    ToggleDropDownMenu(1, nil, totDropdown, "cursor")
+end
 
 local portrait = frame:CreateTexture(nil, "ARTWORK")
 portrait:SetSize(26, 26)
@@ -34,7 +156,7 @@ power:SetStatusBarTexture(textures.BAR_PREFIX .. "Mana")
 frame.healthbar, frame.manabar = health, power
 frame.DragonUI_IndependentToT = true
 local name = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-local dead = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+local dead = health:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 dead:SetText(DEAD)
 
 -- Debuffs (Blizzard's ToT showed up to 4, 2x2 to the right of the frame).
@@ -85,8 +207,48 @@ local function UpdateDebuffs()
     end
 end
 
+local editorPreview = false
+local activeRule
+local ToTModule
+local RefreshVisibility
+local RefreshSelfTarget
+
 local function UpdateUnitData()
     if not UnitExists(UNIT) then
+        if editorPreview then
+            for i = 1, 4 do debuffs[i]:Hide() end
+            name:SetText(UnitName("player") or "ToT")
+            dead:Hide()
+            health:SetMinMaxValues(0, 100)
+            health:SetValue(100)
+            local hTex = health:GetStatusBarTexture()
+            if hTex then
+                local cfg = ToTModule and ToTModule.GetConfig and ToTModule.GetConfig()
+                local clsColor = cfg and cfg.classcolor and UF.GetUnitClassColor("player") or nil
+                local prefix = UF.IsCompact("tot") and UF.TEXTURES.compact.BAR_PREFIX or UF.TEXTURES.smallStyle.BAR_PREFIX
+                hTex:SetTexture(prefix .. (clsColor and "Health-Status" or "Health"))
+                hTex:SetTexCoord(0, 1, 0, 1)
+                if clsColor then
+                    hTex:SetVertexColor(clsColor.r, clsColor.g, clsColor.b)
+                else
+                    hTex:SetVertexColor(1, 1, 1)
+                end
+            end
+            power:SetMinMaxValues(0, 100)
+            power:SetValue(100)
+            local pTex = power:GetStatusBarTexture()
+            if pTex then
+                local pType = UnitPowerType("player")
+                local pName = UF.POWER_MAP[pType] or "Mana"
+                local prefix = UF.IsCompact("tot") and UF.TEXTURES.compact.BAR_PREFIX or UF.TEXTURES.smallStyle.BAR_PREFIX
+                pTex:SetTexture(prefix .. pName)
+                pTex:SetTexCoord(0, 1, 0, 1)
+                pTex:SetVertexColor(1, 1, 1)
+            end
+            power:Show()
+            SetPortraitTexture(portrait, "player")
+            return
+        end
         name:SetText("")
         dead:Hide()
         health:SetValue(0)
@@ -97,7 +259,7 @@ local function UpdateUnitData()
 
     UpdateDebuffs()
 
-    name:SetText(UnitName(UNIT))
+    name:SetText(GetDisplayUnitName(UNIT))
     local isDead = UnitIsDeadOrGhost(UNIT)
     if isDead then dead:Show() else dead:Hide() end
     health:SetMinMaxValues(0, math.max(1, UnitHealthMax(UNIT)))
@@ -118,7 +280,7 @@ local function UpdateUnitData()
     end
 end
 
-local ToTModule = UF.SmallFrame.Create({
+ToTModule = UF.SmallFrame.Create({
     configKey         = "tot",
     unitToken         = UNIT,
     parentUnit        = "target",
@@ -140,6 +302,24 @@ local ToTModule = UF.SmallFrame.Create({
     defaultX            = -35,
     defaultY            = -30,
     cvar                = CVAR,
+    onShowTest = function()
+        editorPreview = true
+        if not InCombatLockdown() then
+            if UnregisterStateDriver then UnregisterStateDriver(frame, "visibility") end
+            activeRule = nil
+            frame:Show()
+            frame:SetAlpha(1)
+        end
+        if RefreshSelfTarget then RefreshSelfTarget() end
+        UpdateUnitData()
+    end,
+    onHideTest = function()
+        editorPreview = false
+        activeRule = nil
+        if RefreshVisibility then RefreshVisibility() end
+        if RefreshSelfTarget then RefreshSelfTarget() end
+        if frame:IsShown() then UpdateUnitData() end
+    end,
 })
 
 -- The parent frame can also invoke the native updater. Give that updater
@@ -168,6 +348,9 @@ local MODE_CONDITIONS = {
 }
 
 local function BuildVisibilityRule()
+    if editorPreview then
+        return "show"
+    end
     if not ToTModule.IsEnabled() or GetCVar(CVAR) == "0" or UnitIsUnit("target", "player") then
         return "hide"
     end
@@ -179,10 +362,16 @@ local function BuildVisibilityRule()
         .. (group and ("," .. group) or "") .. "] show; hide"
 end
 
-local activeRule
-local function RefreshVisibility()
+RefreshVisibility = function()
     if InCombatLockdown() then return end
     DisableNativeToT()
+
+    if editorPreview then
+        if UnregisterStateDriver then UnregisterStateDriver(frame, "visibility") end
+        activeRule = nil
+        frame:Show()
+        return
+    end
 
     local rule = BuildVisibilityRule()
     if activeRule ~= rule then
@@ -199,8 +388,8 @@ local function RelayoutTargetAuras()
     end
 end
 
-local function RefreshSelfTarget()
-    local hide = UnitIsUnit("target", "player") and true or false
+RefreshSelfTarget = function()
+    local hide = (not editorPreview) and UnitIsUnit("target", "player") and true or false
     if frame.DragonUI_SuppressAlpha == hide then return end
     frame.DragonUI_SuppressAlpha = hide
     frame:SetAlpha(hide and 0 or (TargetFrame and TargetFrame:GetAlpha() or 1))
@@ -229,6 +418,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_TARGET_CHANGED")
+events:RegisterEvent("UNIT_TARGET")
 events:RegisterEvent("CVAR_UPDATE")
 events:RegisterEvent("UNIT_PORTRAIT_UPDATE")
 events:SetScript("OnEvent", function(_, event, unit)
@@ -237,11 +427,20 @@ events:SetScript("OnEvent", function(_, event, unit)
             frame.DragonUI_UnitGUID = nil
             UpdateUnitData()
         end
+    elseif event == "UNIT_TARGET" then
+        if unit == "target" and frame:IsShown() then
+            elapsed = 0
+            UpdateUnitData()
+        end
     else
         -- CVAR_UPDATE passes the option's global name (e.g. SHOW_TARGET_OF_TARGET),
         -- not the CVar name; RefreshVisibility only re-registers when the rule changes.
         if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
             RefreshSelfTarget()
+            if frame:IsShown() then
+                elapsed = 0
+                UpdateUnitData()
+            end
         end
         RefreshVisibility()
     end

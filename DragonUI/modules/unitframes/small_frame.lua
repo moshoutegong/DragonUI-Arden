@@ -191,10 +191,12 @@ function UF.SmallFrame.Create(opts)
                 end
 
                 local config = GetConfig()
+                local classColor = (config and config.classcolor and UnitIsPlayer(opts.unitToken))
+                    and UF.GetUnitClassColor(opts.unitToken) or nil
                 local texturePath
 
-                -- Class color health bar
-                if config.classcolor and UnitIsPlayer(opts.unitToken) then
+                -- Class color health bar (supports CoA/Arden custom classes via UF.GetUnitClassColor)
+                if classColor then
                     texturePath = BarPrefix() .. "Health-Status"
                 else
                     texturePath = BarPrefix() .. "Health"
@@ -214,14 +216,8 @@ function UF.SmallFrame.Create(opts)
                 end
 
                 -- Update vertex color
-                if config.classcolor and UnitIsPlayer(opts.unitToken) then
-                    local _, class = UnitClass(opts.unitToken)
-                    local color = RAID_CLASS_COLORS[class]
-                    if color then
-                        texture:SetVertexColor(color.r, color.g, color.b)
-                    else
-                        texture:SetVertexColor(1, 1, 1)
-                    end
+                if classColor then
+                    texture:SetVertexColor(classColor.r, classColor.g, classColor.b)
                 else
                     texture:SetVertexColor(1, 1, 1)
                 end
@@ -539,10 +535,11 @@ function UF.SmallFrame.Create(opts)
         -- ----------------------------------------------------------------
         -- Configure health bar
         -- ----------------------------------------------------------------
+        local barStrata = frames.main:GetFrameStrata() or "LOW"
         frames.healthBar:Hide()
         frames.healthBar:ClearAllPoints()
         frames.healthBar:SetParent(frames.main)
-        frames.healthBar:SetFrameStrata("LOW")
+        frames.healthBar:SetFrameStrata(barStrata)
         frames.healthBar:GetStatusBarTexture():SetDrawLayer("ARTWORK", 1)
         frames.healthBar:GetStatusBarTexture():SetTexture(BarPrefix() .. "Health")
         -- Prevent Blizzard from changing our color (class-color aware)
@@ -550,14 +547,10 @@ function UF.SmallFrame.Create(opts)
             local texture = self:GetStatusBarTexture()
             if not texture then return end
             local config = GetConfig()
-            if config.classcolor and UnitIsPlayer(opts.unitToken) then
-                local _, class = UnitClass(opts.unitToken)
-                local color = class and RAID_CLASS_COLORS[class]
-                if color then
-                    texture:SetVertexColor(color.r, color.g, color.b)
-                else
-                    texture:SetVertexColor(1, 1, 1, 1)
-                end
+            local color = (config and config.classcolor and UnitIsPlayer(opts.unitToken))
+                and UF.GetUnitClassColor(opts.unitToken) or nil
+            if color then
+                texture:SetVertexColor(color.r, color.g, color.b)
             else
                 texture:SetVertexColor(1, 1, 1, 1)
             end
@@ -577,7 +570,7 @@ function UF.SmallFrame.Create(opts)
         frames.manaBar:Hide()
         frames.manaBar:ClearAllPoints()
         frames.manaBar:SetParent(frames.main)
-        frames.manaBar:SetFrameStrata("LOW")
+        frames.manaBar:SetFrameStrata(barStrata)
         frames.manaBar:GetStatusBarTexture():SetDrawLayer("ARTWORK", 1)
         frames.manaBar:GetStatusBarTexture():SetTexture(BarPrefix() .. "Mana")
         -- Prevent Blizzard from changing our color
@@ -1019,6 +1012,12 @@ function UF.SmallFrame.Create(opts)
             return true
         end,
         showTest = function()
+            if not Module.configured and IsEnabled() then
+                InitializeFrame()
+            end
+            if opts.onShowTest then
+                opts.onShowTest()
+            end
             -- Position anchor overlay on top of the actual frame when attached
             if Module.anchorFrame then
                 Module.anchorFrame:Show() -- Ensure anchor is visible
@@ -1054,6 +1053,9 @@ function UF.SmallFrame.Create(opts)
             end
         end,
         hideTest = function()
+            if opts.onHideTest then
+                opts.onHideTest()
+            end
             -- Restore normal visibility for the native preview.
             if not opts.secureVisibility and frames.main and not InCombatLockdown() then
                 if not ShouldShow() then

@@ -1537,20 +1537,25 @@ end
 function addon:ShowAllEditableFrames()
     for name, frameData in pairs(self.EditableFrames) do
         if frameData.frame then
-            -- Skip frames that explicitly declare they shouldn't appear in editor
-            if frameData.editorVisible and not frameData.editorVisible() then
-                frameData.frame:Hide()
-            else
-                addon.HideUIFrame(frameData.frame) -- Show green overlay
+            local ok, err = pcall(function()
+                -- Skip frames that explicitly declare they shouldn't appear in editor
+                if frameData.editorVisible and not frameData.editorVisible() then
+                    frameData.frame:Hide()
+                else
+                    addon.HideUIFrame(frameData.frame) -- Show green overlay
 
-                -- Show frame with fake data if needed
-                if frameData.showTest then
-                    frameData.showTest()
-                end
+                    -- Show frame with fake data if needed
+                    if frameData.showTest then
+                        frameData.showTest()
+                    end
 
-                if frameData.onShow then
-                    frameData.onShow()
+                    if frameData.onShow then
+                        frameData.onShow()
+                    end
                 end
+            end)
+            if not ok then
+                addon:Print(string.format("|cffff5555Editor [%s] error:|r %s", tostring(name), tostring(err)))
             end
         end
     end
@@ -1565,26 +1570,31 @@ function addon:HideAllEditableFrames(refresh)
 
     for name, frameData in pairs(self.EditableFrames) do
         if frameData.frame then
-            addon.ShowUIFrame(frameData.frame) -- Hide green overlay
+            local ok, err = pcall(function()
+                addon.ShowUIFrame(frameData.frame) -- Hide green overlay
 
-            -- Hide fake frame if it shouldn't be visible
-            if frameData.hideTest then
-                frameData.hideTest()
-            end
+                -- Hide fake frame if it shouldn't be visible
+                if frameData.hideTest then
+                    frameData.hideTest()
+                end
 
-            if refresh then
-                -- Save position automatically (skip if configPath is nil - custom save logic)
-                if frameData.configPath then
-                    if #frameData.configPath == 2 then
-                        addon.SaveUIFramePosition(frameData.frame, frameData.configPath[1], frameData.configPath[2])
-                    else
-                        addon.SaveUIFramePosition(frameData.frame, frameData.configPath[1])
+                if refresh then
+                    -- Save position automatically (skip if configPath is nil - custom save logic)
+                    if frameData.configPath then
+                        if #frameData.configPath == 2 then
+                            addon.SaveUIFramePosition(frameData.frame, frameData.configPath[1], frameData.configPath[2])
+                        else
+                            addon.SaveUIFramePosition(frameData.frame, frameData.configPath[1])
+                        end
+                    end
+
+                    if frameData.onHide then
+                        frameData.onHide()
                     end
                 end
-
-                if frameData.onHide then
-                    frameData.onHide()
-                end
+            end)
+            if not ok then
+                addon:Print(string.format("|cffff5555Editor hide [%s] error:|r %s", tostring(name), tostring(err)))
             end
         end
     end

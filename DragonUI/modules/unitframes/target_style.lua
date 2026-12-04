@@ -1541,7 +1541,16 @@ function UF.TargetStyle.Create(opts)
                 end
 
                 -- ShowTest painted the player over a real unit; repaint it the way TargetFrame_Update would.
-                if NameText then NameText:SetText(GetUnitName(unitToken)) end
+                if NameText then
+                    local displayName = GetUnitName(unitToken)
+                    local nl = _G.pfCoA and _G.pfCoA.nativeLocale
+                    if nl and type(nl.unitChineseName) == "function" then
+                        displayName = nl.unitChineseName(unitToken, displayName) or displayName
+                    elseif _G.HM_pfQuest and type(_G.HM_pfQuest.UnitToCN) == "function" and not UnitIsPlayer(unitToken) then
+                        displayName = _G.HM_pfQuest:UnitToCN(displayName) or displayName
+                    end
+                    NameText:SetText(displayName)
+                end
                 if LevelText then
                     local level = UnitLevel(unitToken)
                     local known = level > 0 and not UnitIsCorpse(unitToken)
