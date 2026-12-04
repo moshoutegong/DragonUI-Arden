@@ -1,10 +1,10 @@
 ## Interface: 30300
 ## Title: |cff1784d1DragonUI|r |cffff2020C|r|cff1784d1o|r|cffff2020A|r |cffffffff飞升整合版|r
 ## Notes: |cffcaf7faDragonflight-style UI for 3.3.5a with mixed third-party licensing|r
-## Version: 4.1.1-Arden.8
+## Version: 4.1.1-Arden.9
 ## Author: PentSec, NeticSoul
 ## SavedVariables: DragonUIDB
-## OptionalDeps: Blizzard_TimeManager
+## OptionalDeps: Blizzard_TimeManager, pfQuest
 ## X-License: MIT for project-authored code; Blizzard art, fonts and bundled libraries keep their own terms (see THIRD_PARTY_NOTICES)
 ## X-oUF: DragonUF
 ## X-IconTexture: Interface\AddOns\DragonUI\DragonUI
@@ -30,8 +30,8 @@ libs\LibSwingTimer-1.0\LibSwingTimer-1.0.lua
 
 # Note: AceConfig-3.0 and AceGUI-3.0 moved to DragonUI_Options
 
-# Localization (must load after AceLocale and before DragonUI.xml)
-modules\NPC_Name_Map.lua
+# Localization (NPC 姓名板翻译已统一复用 pfQuest，移除重复的 NPC_Name_Map.lua 加载)
+# modules\NPC_Name_Map.lua
 
 Locales\Load_Locales.xml
 

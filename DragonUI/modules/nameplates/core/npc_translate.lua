@@ -1,9 +1,9 @@
 -- ============================================================================
 -- Nameplates: NPC 名称中文化（共享翻译模块）
--- 数据源优先级：ItemTranslator 的全局 NPC_Name_Map > DragonUI 本地后备表
--- DragonUI_NPC_Name_Map（modules/NPC_Name_Map.lua，toc 加载）。
+-- 数据源优先级：pfQuest (HM_pfQuest:UnitToCN) > ItemTranslator (NPC_Name_Map)
+-- > 本地后备表 (DragonUI_NPC_Name_Map，默认已关闭避免与 pfQuest 重复占内存)。
 -- 仅 DragonUI 姓名版显示层使用：只替换命中表项的 NPC 名，
--- 玩家名 / PvP 头衔名不会命中，保持原文；表均不存在时静默跳过。
+-- 玩家名 / PvP 头衔名不会命中，保持原文；数据源均不可用时静默跳过。
 -- ============================================================================
 
 local addon = select(2, ...)
@@ -11,9 +11,18 @@ local NP = addon.Nameplates
 
 NP.translate = NP.translate or {}
 
--- 惰性解析数据源：首次翻译调用时（进入世界后，所有 AddOn 已加载）确定
-local function GetNPCNameMap()
-    return _G.NPC_Name_Map or _G.DragonUI_NPC_Name_Map
+-- 统一查表：优先直接复用 pfQuest 的 O(1) 倒排索引（与任务怪/黑猫译名 100% 一致）
+local function LookupNPCName(name)
+    if not name or name == "" then return nil end
+    local hm = _G.HM_pfQuest
+    if hm and hm.ready and type(hm.UnitToCN) == "function" then
+        local zh = hm:UnitToCN(name)
+        if zh and zh ~= "" and zh ~= name then
+            return zh
+        end
+    end
+    local map = _G.NPC_Name_Map or _G.DragonUI_NPC_Name_Map
+    return map and map[name] or nil
 end
 
 -- 转义 Lua 模式特殊字符（NPC 名可能含 "-"、"."、"'" 等）
@@ -25,18 +34,16 @@ end
 -- 失败再剥离颜色码/等级前缀后查表；命中则替换原名并保留原格式
 function NP.translate.TranslateDisplayName(text)
     if not text or text == "" then return text end
-    local map = GetNPCNameMap()
-    if not map then return text end
     -- 无英文（已是中文/纯数字等）不处理
     if not text:find("[A-Za-z]") then return text end
 
     -- ① 精确匹配（2.0 TranslateName 方式）
-    local zh = map[text]
+    local zh = LookupNPCName(text)
     if zh then return zh end
 
     -- ② 剥离颜色码 |cAARRGGBB / |r 后查
     local plain = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    zh = map[plain]
+    zh = LookupNPCName(plain)
     if zh then
         if plain == text then
             return zh
@@ -47,7 +54,7 @@ function NP.translate.TranslateDisplayName(text)
     -- ③ 再剥离等级前缀后查（支持 [62]、[62+]、(62)、(62+)、62 等 levelTextFormat 格式）；
     --    命中时若原文本带格式则替换原名保留格式，纯名则直接返回
     local name = plain:match("^[%[%(]?%d+%+?[%]%)]?%s*(.*)$") or plain
-    zh = map[name]
+    zh = LookupNPCName(name)
     if zh then
         if name == text then
             return zh
