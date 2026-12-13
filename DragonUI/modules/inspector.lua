@@ -874,6 +874,69 @@ local function ShownCols(model, order)
     return cols, tabs
 end
 
+local COA_CLASS_NAMES_ZH = {
+    BARBARIAN = "野蛮人",
+    WITCHDOCTOR = "巫医",
+    FELSWORN = "恶魔猎手",
+    WITCHHUNTER = "猎魔人",
+    STORMBRINGER = "风暴使者",
+    KNIGHTOFXOROTH = "克索诺斯骑士",
+    GUARDIAN = "守护者",
+    TEMPLAR = "圣殿骑士",
+    BLOODMAGE = "血法师",
+    RANGER = "游侠",
+    CHRONOMANCER = "时光术师",
+    NECROMANCER = "亡灵巫师",
+    PYROMANCER = "炎术师",
+    CULTIST = "教徒",
+    STARCALLER = "唤星者",
+    SUNCLERIC = "太阳祭司",
+    TINKER = "工匠",
+    PROPHET = "剧毒术士",
+    VENOMANCER = "剧毒术士",
+    REAPER = "死神",
+    PRIMALIST = "仪祭师",
+    RUNEMASTER = "符文大师",
+    SONOFARUGAL = "阿鲁高之子",
+}
+
+local function HasNonASCII(str)
+    return type(str) == "string" and str:find("[\128-\255]") ~= nil
+end
+
+local function ClassDisplayName(unit, classFile, fallback)
+    local localized
+    if unit then
+        localized = select(1, UnitClass(unit))
+    end
+    if HasNonASCII(localized) then return localized end
+
+    local infoName
+    if classFile and C_ClassInfo and type(C_ClassInfo.GetClassInfo) == "function" then
+        local ok, info = pcall(C_ClassInfo.GetClassInfo, classFile)
+        if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
+            infoName = info.Name
+            if HasNonASCII(infoName) then return infoName end
+        end
+    end
+
+    local maleName = classFile and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[classFile]
+    if HasNonASCII(maleName) then return maleName end
+
+    local isZh = (addon.GetActiveLocale and addon.GetActiveLocale() == "zhCN") or (GetLocale and GetLocale() == "zhCN")
+    if isZh then
+        local key = classFile and classFile:upper():gsub("%s+", "")
+        if key and COA_CLASS_NAMES_ZH[key] then return COA_CLASS_NAMES_ZH[key] end
+        local fbKey = type(fallback) == "string" and fallback:upper():gsub("%s+", "")
+        if fbKey and COA_CLASS_NAMES_ZH[fbKey] then return COA_CLASS_NAMES_ZH[fbKey] end
+    end
+
+    if type(localized) == "string" and localized ~= "" then return localized end
+    if infoName then return infoName end
+    if type(maleName) == "string" and maleName ~= "" then return maleName end
+    return fallback or ""
+end
+
 local function SpecDisplayName(classFile, tabName)
     if tabName == "Class" then return nil end
     if not C_ClassInfo or not C_ClassInfo.GetAllSpecs then return tabName end
@@ -1288,15 +1351,17 @@ local function RenderFor(unit, slot)
                 local myBuild = CAReader.GetPlayerBuild(mySlot, myTree)
                 local myModel = TreeModel.Build(myTree, myBuild)
                 local _, myClassFile = UnitClass("player")
+                local myDisplayClass = ClassDisplayName("player", myClassFile, myClass)
                 SetClassBackground(CP.Get(), myClassFile, mySlot)
-                CP.Render(myModel, mySlot, myClass, myClassFile)
+                CP.Render(myModel, mySlot, myDisplayClass, myClassFile)
             end
         end
     else
         CP.Hide()
     end
 
-    TP.Render(model, slot, current.className, classFile)
+    local displayClassName = ClassDisplayName(unit, classFile, current.className)
+    TP.Render(model, slot, displayClassName, classFile)
     TP.Show()
 end
 
@@ -1309,6 +1374,48 @@ local buildTabWatcher
 -- can restore it after that auto-reset instead of letting the build panel hide.
 local userWantsBuild = false
 local inspectUIHooked = false
+
+local function EnsureInspectPvPTabLabel(f)
+    if not (f and f.GetTabForPanel) then return end
+    local ok, tabBtn = pcall(f.GetTabForPanel, f, "InspectPvPPanel")
+    if not (ok and tabBtn) then return end
+
+    local btnFS = tabBtn.GetFontString and tabBtn:GetFontString()
+    local namedFS = tabBtn.GetName and tabBtn:GetName() and _G[tabBtn:GetName() .. "Text"]
+    local fs = tabBtn.Text or btnFS or namedFS
+
+    local text = tabBtn.GetText and tabBtn:GetText()
+    if (not text or not text:find("%S")) and fs and fs.GetText then
+        text = fs:GetText()
+    end
+
+    -- Only apply a fallback label when the client/patch left the PvP tab text empty.
+    if not text or not text:find("%S") then
+        local label = (type(_G.PVP) == "string" and _G.PVP:find("%S")) and _G.PVP or "PvP"
+        if tabBtn.Text and tabBtn.Text ~= btnFS and tabBtn.Text.SetText then
+            pcall(tabBtn.Text.SetText, tabBtn.Text, label)
+            fs = tabBtn.Text
+        elseif tabBtn.SetText then
+            pcall(tabBtn.SetText, tabBtn, label)
+            fs = (tabBtn.GetFontString and tabBtn:GetFontString()) or fs
+        elseif fs and fs.SetText then
+            pcall(fs.SetText, fs, label)
+        end
+        if fs then
+            if fs.Show then fs:Show() end
+            if fs.SetAlpha then fs:SetAlpha(1) end
+            if fs.GetStringWidth and tabBtn.GetWidth and tabBtn.SetWidth then
+                local minW = math.floor((fs:GetStringWidth() or 24) + 28)
+                if (tabBtn:GetWidth() or 0) < minW then
+                    pcall(tabBtn.SetWidth, tabBtn, minW)
+                end
+            end
+        end
+    elseif fs then
+        if fs.IsShown and not fs:IsShown() then fs:Show() end
+        if fs.GetAlpha and fs:GetAlpha() == 0 then fs:SetAlpha(1) end
+    end
+end
 
 local function HookInspectUI()
     local f = _G.AscensionInspectFrame
@@ -1327,9 +1434,14 @@ local function HookInspectUI()
     hookTabButton("InspectBuildPanel", true)
     hookTabButton("InspectPaperDollPanel", false)
     hookTabButton("InspectPvPPanel", false)
+    EnsureInspectPvPTabLabel(f)
 
     -- A new inspect session starts once the frame is closed again.
     if f.HookScript then
+        f:HookScript("OnShow", function(self)
+            EnsureInspectPvPTabLabel(self)
+            addon:After(0, function() EnsureInspectPvPTabLabel(self) end)
+        end)
         f:HookScript("OnHide", function()
             userWantsBuild = false
         end)
@@ -1829,6 +1941,25 @@ function DebugTools.CheckID(id)
     end
 end
 
+function DebugTools.DumpTabs()
+    local f = _G.AscensionInspectFrame
+    if not f or not f.GetTabForPanel then LogMsg("tabs: AscensionInspectFrame not ready"); return end
+    for _, pname in ipairs({ "InspectPaperDollPanel", "InspectPvPPanel", "InspectBuildPanel" }) do
+        local ok, btn = pcall(f.GetTabForPanel, f, pname)
+        if ok and btn then
+            local btxt = btn.GetText and btn:GetText()
+            local fs = btn.Text or (btn.GetFontString and btn:GetFontString())
+            local ftxt = fs and fs.GetText and fs:GetText()
+            local fshown = fs and fs.IsShown and fs:IsShown()
+            local w = btn.GetWidth and math.floor(btn:GetWidth() + 0.5)
+            LogMsg(string.format("%s: name=%s w=%s btnText=%q fsText=%q fsShown=%s _G.PVP=%q",
+                pname, tostring(btn:GetName()), tostring(w), tostring(btxt), tostring(ftxt), tostring(fshown), tostring(_G.PVP)))
+        else
+            LogMsg(pname .. ": nil")
+        end
+    end
+end
+
 _G.SLASH_COAIT1 = "/coait"
 _G.SlashCmdList = _G.SlashCmdList or {}
 _G.SlashCmdList["COAIT"] = function(msg)
@@ -1854,6 +1985,8 @@ _G.SlashCmdList["COAIT"] = function(msg)
         SafeCall(DebugTools.DumpSpecs)
     elseif msg == "state" then
         SafeCall(DebugTools.DumpState)
+    elseif msg == "tabs" then
+        SafeCall(DebugTools.DumpTabs)
     else
         SafeCall(DebugTools.DumpTarget)
     end
