@@ -8,6 +8,85 @@ local band = bit.band
 
 local NONE = {}
 
+addon.SpellCNMap = addon.SpellCNMap or {}
+local spellCNByID = {}
+local scanTip
+
+local function isZhActive()
+    return (addon.GetActiveLocale and addon.GetActiveLocale() == "zhCN") or (GetLocale and GetLocale() == "zhCN")
+end
+
+local function hasNonASCII(str)
+    return type(str) == "string" and str:find("[\128-\255]") ~= nil
+end
+
+local function ensureScanTip()
+    if scanTip then return scanTip end
+    scanTip = CreateFrame("GameTooltip", "DragonUISpellScanTip", UIParent, "GameTooltipTemplate")
+    scanTip:SetOwner(UIParent, "ANCHOR_NONE")
+    return scanTip
+end
+
+local function scanSpellCN(index, book, spellID)
+    if spellID and spellCNByID[spellID] ~= nil then
+        return spellCNByID[spellID] or nil
+    end
+    local tip = ensureScanTip()
+    tip:ClearLines()
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    local ok = false
+    if index and book then
+        ok = pcall(tip.SetSpell, tip, index, book)
+    elseif spellID then
+        ok = pcall(tip.SetHyperlink, tip, "spell:" .. spellID)
+    end
+    local text = ok and _G.DragonUISpellScanTipTextLeft1 and _G.DragonUISpellScanTipTextLeft1:GetText()
+    tip:Hide()
+    if hasNonASCII(text) then
+        if spellID then spellCNByID[spellID] = text end
+        return text
+    end
+    if spellID then spellCNByID[spellID] = false end
+    return nil
+end
+
+function Book.CacheSpellCN(rawName, cnName, spellID)
+    if not (hasNonASCII(cnName) and type(rawName) == "string" and rawName ~= "") then return end
+    if not hasNonASCII(rawName) then
+        addon.SpellCNMap[rawName] = cnName
+    end
+    if spellID then
+        spellCNByID[spellID] = cnName
+    end
+end
+
+local function lookupClassCN(name)
+    local api = _G.COAClassCN
+    if not (api and type(api.LookupNameCN) == "function") then return nil end
+    local ok, cn = pcall(api.LookupNameCN, name)
+    if ok and hasNonASCII(cn) then return cn end
+    return nil
+end
+
+function Book.LocalizeEntry(entry)
+    if not entry or not isZhActive() then return entry end
+    if entry.name and not hasNonASCII(entry.name) then
+        local cn = lookupClassCN(entry.name) or addon.SpellCNMap[entry.name] or scanSpellCN(entry.index, entry.book, entry.spellID)
+        if hasNonASCII(cn) then
+            Book.CacheSpellCN(entry.name, cn, entry.spellID)
+            entry.rawName = entry.name
+            entry.name = cn
+        end
+    end
+    if type(entry.sub) == "string" and entry.sub ~= "" then
+        local rankNum = entry.sub:match("^Rank%s+(%d+)$")
+        if rankNum then
+            entry.sub = "等级" .. rankNum
+        end
+    end
+    return entry
+end
+
 -- Filters and search ------------------------------------------------------------------------------
 
 -- string.lower folds ASCII only; Latin-1 and Cyrillic capitals are lowered here by their bytes.
@@ -83,7 +162,7 @@ function Book.ReadSlot(index, book)
         end
     end
     entry.key = book .. ":" .. (entry.spellID or name)
-    return entry
+    return Book.LocalizeEntry(entry)
 end
 
 -- "Rank 4" in any locale carries a digit; "Pig" or a server's custom subtext never does.

@@ -548,6 +548,18 @@ function Book.CardEnter(card)
     -- GameTooltip_OnUpdate calls this back every 0.2 s so cooldowns and costs stay current.
     card.UpdateTooltip = keepFresh and Book.CardEnter or nil
     tip:Show()
+
+    if shown.name and not shown.name:find("[\128-\255]") and Book.CacheSpellCN then
+        local left1 = _G.GameTooltipTextLeft1 and _G.GameTooltipTextLeft1:GetText()
+        if type(left1) == "string" and left1:find("[\128-\255]") then
+            Book.CacheSpellCN(shown.name, left1, shown.spellID)
+            shown.rawName = shown.name
+            shown.name = left1
+            card.name:SetHeight(0)
+            card.name:SetText(left1)
+            fitName(card)
+        end
+    end
 end
 
 function Book.CardLeave(card)
