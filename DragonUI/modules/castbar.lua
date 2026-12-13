@@ -497,6 +497,8 @@ DragonUI_HiddenCastbarParent:Hide()
 -- Store original parents for restore
 local blizzardCastbarOriginalParents = {}
 
+local HookBlizzardCastTextSync
+
 local function HideBlizzardCastbar(unitType, keepParent)
     -- Skip if already hidden
     if CastbarModule.blizzardHidden[unitType] then
@@ -1064,10 +1066,12 @@ local function IsZhActive()
     return (addon.GetActiveLocale and addon.GetActiveLocale() == "zhCN") or (GetLocale and GetLocale() == "zhCN")
 end
 
-local function LocalizeCastSpellName(unitType, spellName)
+local function LocalizeCastSpellName(unitType, spellName, displayName)
     if type(spellName) ~= "string" or spellName == "" or HasNonASCII(spellName) or not IsZhActive() then
         return spellName
     end
+
+    if HasNonASCII(displayName) then return displayName end
 
     local map = addon.SpellCNMap
 
@@ -1110,7 +1114,7 @@ end
 
 local SetCastText
 
-local function HookBlizzardCastTextSync(unitType, blizzFrame)
+HookBlizzardCastTextSync = function(unitType, blizzFrame)
     if not blizzFrame or blizzFrame._duiTextSyncHooked then return end
     local textObj = _G[BLIZZ_CAST_TEXT_NAMES[unitType]]
     if not (textObj and textObj.SetText) then return end
@@ -1561,13 +1565,13 @@ end
 -- ============================================================================
 
 function CastbarModule:HandleCastStart_Simple(unitType, unit, isChanneling)
-    local spell, icon, startTime, endTime, notInterruptible, castID
+    local spell, displayName, icon, startTime, endTime, notInterruptible, castID
 
     if isChanneling then
-        spell, _, _, icon, startTime, endTime, _, notInterruptible = UnitChannelInfo(unit)
+        spell, _, displayName, icon, startTime, endTime, _, notInterruptible = UnitChannelInfo(unit)
         castID = nil -- UnitChannelInfo has no castID in 3.3.5a
     else
-        spell, _, _, icon, startTime, endTime, _, castID, notInterruptible = UnitCastingInfo(unit)
+        spell, _, displayName, icon, startTime, endTime, _, castID, notInterruptible = UnitCastingInfo(unit)
     end
     
     if not spell then
@@ -1674,7 +1678,7 @@ function CastbarModule:HandleCastStart_Simple(unitType, unit, isChanneling)
         frames.flash:Hide()
     end
     
-    SetCastText(unitType, LocalizeCastSpellName(unitType, spell))
+    SetCastText(unitType, LocalizeCastSpellName(unitType, spell, displayName))
     
     -- Non-interruptible visuals (target/focus only — player casts are always interruptible in 3.3.5a)
     if unitType ~= "player" then
