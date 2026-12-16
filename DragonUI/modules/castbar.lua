@@ -1098,14 +1098,21 @@ local function LocalizeCastSpellName(unitType, spellName, displayName)
         return blizzText
     end
 
-    -- 4. Optional item/mount translation addons (safe when absent)
-    for _, lib in ipairs({ _G.HM_LibTranslation, _G.CoAItemCN }) do
-        if lib and type(lib.ItemToCN) == "function" then
-            local ok, cn = pcall(lib.ItemToCN, lib, spellName)
-            if ok and HasNonASCII(cn) then
-                if map then map[spellName] = cn end
-                return cn
-            end
+    -- 4. Optional item/mount translation addons (safe when absent; avoid ipairs nil-hole)
+    local hmLib = _G.HM_LibTranslation
+    if hmLib and type(hmLib.ItemToCN) == "function" then
+        local ok, cn = pcall(hmLib.ItemToCN, hmLib, spellName)
+        if ok and HasNonASCII(cn) then
+            if map then map[spellName] = cn end
+            return cn
+        end
+    end
+    local coaItemLib = _G.CoAItemCN
+    if coaItemLib and type(coaItemLib.ItemToCN) == "function" then
+        local ok, cn = pcall(coaItemLib.ItemToCN, coaItemLib, spellName)
+        if ok and HasNonASCII(cn) then
+            if map then map[spellName] = cn end
+            return cn
         end
     end
 

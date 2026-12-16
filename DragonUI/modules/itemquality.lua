@@ -654,11 +654,21 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
 
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
         if not IsModuleEnabled() then return end
-        -- Call immediately AND schedule retries to handle servers that send
-        -- equipment data asynchronously after the event fires.
+        -- Coalesce rapid gear-set swaps; still retry at 0.5s and 1.5s for async server data.
+        if ItemQualityModule.equipSweepPending then return end
+        ItemQualityModule.equipSweepPending = true
         UpdateAllCharacterSlots()
-        addon:After(0.5, UpdateAllCharacterSlots)
-        addon:After(1.5, UpdateAllCharacterSlots)
+        addon:After(0.5, function()
+            ItemQualityModule.equipSweepPending = false
+            UpdateAllCharacterSlots()
+        end)
+        if not ItemQualityModule.equipLatePending then
+            ItemQualityModule.equipLatePending = true
+            addon:After(1.5, function()
+                ItemQualityModule.equipLatePending = false
+                UpdateAllCharacterSlots()
+            end)
+        end
 
     elseif event == "BAG_UPDATE" then
         if not IsModuleEnabled() then return end
@@ -673,11 +683,21 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
 
     elseif event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" or event == "PLAYERBANKBAGSLOTS_CHANGED" then
         if not IsModuleEnabled() then return end
-        -- Call immediately AND schedule retries to handle servers that send
-        -- bank slot data asynchronously after BANKFRAME_OPENED fires.
+        -- Coalesce bank slot bursts; still retry at 0.5s and 1.5s for async server data.
+        if ItemQualityModule.bankSweepPending then return end
+        ItemQualityModule.bankSweepPending = true
         UpdateBankSlots()
-        addon:After(0.5, UpdateBankSlots)
-        addon:After(1.5, UpdateBankSlots)
+        addon:After(0.5, function()
+            ItemQualityModule.bankSweepPending = false
+            UpdateBankSlots()
+        end)
+        if not ItemQualityModule.bankLatePending then
+            ItemQualityModule.bankLatePending = true
+            addon:After(1.5, function()
+                ItemQualityModule.bankLatePending = false
+                UpdateBankSlots()
+            end)
+        end
 
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if not IsModuleEnabled() then return end
@@ -687,7 +707,10 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
 
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
         if not IsModuleEnabled() then return end
+        if ItemQualityModule.merchantSweepPending then return end
+        ItemQualityModule.merchantSweepPending = true
         addon:After(0.2, function()
+            ItemQualityModule.merchantSweepPending = false
             if MerchantFrame and MerchantFrame:IsShown() and MerchantFrame.selectedTab == 2 then
                 UpdateBuybackItems()
             else

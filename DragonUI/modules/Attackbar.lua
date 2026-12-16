@@ -709,12 +709,28 @@ end
 -- CLEU Dispatcher
 -- ============================================================================
 
+local ATTACKBAR_CLEU_EVENTS = {
+    SWING_DAMAGE = true,
+    SWING_MISSED = true,
+    RANGE_DAMAGE = true,
+    RANGE_MISSED = true,
+    SPELL_DAMAGE = true,
+    SPELL_MISSED = true,
+}
+local cachedPlayerGUID
+
 local function OnCombatLogEvent(subevent, sourceGUID, destGUID,
                                  missType, spellName)
+    if not ATTACKBAR_CLEU_EVENTS[subevent] then return end
     if not db or not IsModuleEnabled() then return end
 
-    local myGUID = UnitGUID("player")
+    if not cachedPlayerGUID then
+        cachedPlayerGUID = UnitGUID("player")
+    end
+    local myGUID = cachedPlayerGUID
+    if sourceGUID ~= myGUID and destGUID ~= myGUID then return end
     local tgtGUID = UnitGUID("target")
+    if not tgtGUID then return end
 
     -- Self swing: source=player, dest=target
     if sourceGUID == myGUID and destGUID == tgtGUID then

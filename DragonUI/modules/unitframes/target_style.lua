@@ -727,7 +727,11 @@ function UF.TargetStyle.Create(opts)
             end)
 
             -- Blizzard polls only player/pet/vehicle; targeting yourself, predicted regen fires no UNIT_ENERGY.
-            ManaBar:HookScript("OnUpdate", function(self)
+            local manaPollElapsed = 0
+            ManaBar:HookScript("OnUpdate", function(self, elapsed)
+                manaPollElapsed = manaPollElapsed + (elapsed or 0)
+                if manaPollElapsed < 0.05 then return end
+                manaPollElapsed = 0
                 if self.disconnected or self.lockValues or not UnitExists(unitToken) then return end
                 local value = UnitPower(unitToken, self.powerType)
                 if value ~= shownPower then self:SetValue(value) end

@@ -1635,7 +1635,7 @@ local function CreateMinimapBorderFrame(width, height)
         if not IsDragonUIMinimapControlling() then return end
 
         local rotateEnabled = GetCVar("rotateMinimap") == "1"
-        local rotationInterval = rotateEnabled and 0.016 or 0.05
+        local rotationInterval = rotateEnabled and 0.033 or 0.1
 
         self._duiRotationElapsed = self._duiRotationElapsed + elapsed
         if self._duiRotationElapsed >= rotationInterval then

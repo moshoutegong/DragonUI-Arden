@@ -693,60 +693,44 @@ local function AnimateCombatFlashPulse(elapsed)
         return
     end
 
-    local combatFlashEnabled, combatFlashOpacity = GetCombatFlashConfig()
-    if not combatFlashEnabled then
-        return
-    end
-
-    -- Vehicle mode: pulse dedicated VehicleCombatFlash
-    if IsInVehicle() then
-        local dragonFrame = _G["DragonUIUnitframeFrame"]
-        if dragonFrame and dragonFrame.VehicleCombatFlash and dragonFrame.VehicleCombatFlash:IsVisible() then
-            combatPulseTimer = combatPulseTimer + (elapsed * COMBAT_PULSE_SETTINGS.speed)
-            local pulseAlpha = COMBAT_PULSE_SETTINGS.minAlpha +
-                                   (COMBAT_PULSE_SETTINGS.maxAlpha - COMBAT_PULSE_SETTINGS.minAlpha) *
-                                   (math.sin(combatPulseTimer) * 0.5 + 0.5)
-            dragonFrame.VehicleCombatTexture:SetAlpha(pulseAlpha * combatFlashOpacity)
-        end
-        return
-    end
-
     local dragonFrame = _G["DragonUIUnitframeFrame"]
     if not dragonFrame then
         return
     end
 
-    if eliteGlowActive then
-        -- Elite mode: use specific configuration for elite combat
+    local glow, texture, settings
+    if IsInVehicle() then
+        glow = dragonFrame.VehicleCombatFlash
+        texture = dragonFrame.VehicleCombatTexture
+        settings = COMBAT_PULSE_SETTINGS
+    elseif eliteGlowActive then
         if not ELITE_COMBAT_PULSE_SETTINGS.enabled then
             return
         end
-
-        combatPulseTimer = combatPulseTimer + (elapsed * ELITE_COMBAT_PULSE_SETTINGS.speed)
-
-        local pulseAlpha = ELITE_COMBAT_PULSE_SETTINGS.minAlpha +
-                               (ELITE_COMBAT_PULSE_SETTINGS.maxAlpha - ELITE_COMBAT_PULSE_SETTINGS.minAlpha) *
-                               (math.sin(combatPulseTimer) * 0.5 + 0.5)
-
-        if dragonFrame.EliteCombatGlow and dragonFrame.EliteCombatGlow:IsVisible() then
-            dragonFrame.EliteCombatTexture:SetAlpha(pulseAlpha * combatFlashOpacity)
-        end
+        glow = dragonFrame.EliteCombatGlow
+        texture = dragonFrame.EliteCombatTexture
+        settings = ELITE_COMBAT_PULSE_SETTINGS
     else
-        -- Normal mode: use normal configuration
-        if not COMBAT_PULSE_SETTINGS.enabled then
-            return
-        end
-
-        combatPulseTimer = combatPulseTimer + (elapsed * COMBAT_PULSE_SETTINGS.speed)
-
-        local pulseAlpha = COMBAT_PULSE_SETTINGS.minAlpha +
-                               (COMBAT_PULSE_SETTINGS.maxAlpha - COMBAT_PULSE_SETTINGS.minAlpha) *
-                               (math.sin(combatPulseTimer) * 0.5 + 0.5)
-
-        if dragonFrame.DragonUICombatGlow and dragonFrame.DragonUICombatGlow:IsVisible() then
-            dragonFrame.DragonUICombatTexture:SetAlpha(pulseAlpha * combatFlashOpacity)
-        end
+        glow = dragonFrame.DragonUICombatGlow
+        texture = dragonFrame.DragonUICombatTexture
+        settings = COMBAT_PULSE_SETTINGS
     end
+
+    -- Fast exit when out of combat / combat glow is hidden (avoids per-frame DB read & math.sin).
+    if not (glow and texture and glow:IsVisible()) then
+        return
+    end
+
+    local combatFlashEnabled, combatFlashOpacity = GetCombatFlashConfig()
+    if not combatFlashEnabled then
+        return
+    end
+
+    combatPulseTimer = combatPulseTimer + (elapsed * settings.speed)
+    local pulseAlpha = settings.minAlpha +
+                           (settings.maxAlpha - settings.minAlpha) *
+                           (math.sin(combatPulseTimer) * 0.5 + 0.5)
+    texture:SetAlpha(pulseAlpha * combatFlashOpacity)
 end
 
 -- Animate Status/Rest pulse effect (vehicle, elite and normal/fat modes)
@@ -1293,6 +1277,7 @@ end
 -- BAR COLOR & TEXTURE MANAGEMENT
 -- ============================================================================
 -- Update player health bar color and texture based on class color setting
+local cachedPlayerClass
 local function UpdatePlayerHealthBarColor()
     if not PlayerFrameHealthBar then
         return
@@ -1313,8 +1298,10 @@ local function UpdatePlayerHealthBarColor()
         end
 
         --  APPLY PLAYER CLASS COLOR
-        local _, class = UnitClass("player")
-        local color = UF.GetClassColor(class)
+        if not cachedPlayerClass then
+            cachedPlayerClass = select(2, UnitClass("player"))
+        end
+        local color = UF.GetClassColor(cachedPlayerClass)
         if color then
             PlayerFrameHealthBar:SetStatusBarColor(color.r, color.g, color.b, 1)
         else

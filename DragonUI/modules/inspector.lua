@@ -1178,7 +1178,6 @@ local function SetClassBackground(frame, classFile, slot)
     local pending = frame._duiClassBgRetry
     if pending then
         pending:SetScript("OnUpdate", nil)
-        frame._duiClassBgRetry = nil
     end
 
     local function resolve()
@@ -1215,8 +1214,11 @@ local function SetClassBackground(frame, classFile, slot)
     if resolve() then return end
 
     local retries = 0
-    local retry = CreateFrame("Frame")
-    frame._duiClassBgRetry = retry
+    local retry = frame._duiClassBgRetry
+    if not retry then
+        retry = CreateFrame("Frame")
+        frame._duiClassBgRetry = retry
+    end
     local waited = 0
     retry:SetScript("OnUpdate", function(self, elapsed)
         waited = waited + elapsed
@@ -1225,15 +1227,15 @@ local function SetClassBackground(frame, classFile, slot)
         retries = retries + 1
         if resolve() or retries >= CLASS_BG_RETRY_MAX then
             self:SetScript("OnUpdate", nil)
-            if frame._duiClassBgRetry == self then frame._duiClassBgRetry = nil end
         end
     end)
 end
 
+local INSPECT_FRAME_NAMES = { "AscensionInspectFrame", "InspectFrame", "InspectPaperDollFrame" }
+
 local function GetInspectFrame()
-    local names = { "AscensionInspectFrame", "InspectFrame", "InspectPaperDollFrame" }
-    for _, n in ipairs(names) do
-        local f = _G[n]
+    for i = 1, #INSPECT_FRAME_NAMES do
+        local f = _G[INSPECT_FRAME_NAMES[i]]
         if f and f.IsVisible and f:IsVisible() then return f end
     end
     return nil
@@ -1252,7 +1254,14 @@ local function GetInspectedUnit()
     return "target"
 end
 
+local renderRetryFrame
+local renderRetryWaited = 0
+local renderRetryUnit, renderRetrySlot
+
 local function RenderFor(unit, slot)
+    if renderRetryFrame then
+        renderRetryFrame:SetScript("OnUpdate", nil)
+    end
     if not IsModuleEnabled() then return end
     if IsVanillaClass(unit) then TP.Hide(); return end
     if not GetInspectFrame() then TP.Hide(); return end
@@ -1267,14 +1276,16 @@ local function RenderFor(unit, slot)
         TP.Get().title:SetText("Loading talents...")
         TP.Show()
         if current.retries <= 5 then
-            local u, s = unit, slot
-            local t = CreateFrame("Frame")
-            local waited = 0
-            t:SetScript("OnUpdate", function(self, e)
-                waited = waited + e
-                if waited >= 0.5 then
+            renderRetryUnit, renderRetrySlot = unit, slot
+            renderRetryWaited = 0
+            if not renderRetryFrame then
+                renderRetryFrame = CreateFrame("Frame")
+            end
+            renderRetryFrame:SetScript("OnUpdate", function(self, e)
+                renderRetryWaited = renderRetryWaited + e
+                if renderRetryWaited >= 0.5 then
                     self:SetScript("OnUpdate", nil)
-                    RenderFor(u, s)
+                    RenderFor(renderRetryUnit, renderRetrySlot)
                 end
             end)
         else
@@ -1500,6 +1511,7 @@ function addon.ApplyInspectorSystem()
 
     local accum = 0
     local lastRenderAttempt = 0
+    local wasInspectOpen = false
     buildTabWatcher = CreateFrame("Frame")
     buildTabWatcher:SetScript("OnUpdate", function(_, elapsed)
         if not IsModuleEnabled() then return end
@@ -1507,7 +1519,14 @@ function addon.ApplyInspectorSystem()
         if accum < 0.2 then return end
         accum = 0
         local f = GetInspectFrame()
-        if not f then TP.Hide(); return end
+        if not f then
+            if wasInspectOpen then
+                wasInspectOpen = false
+                TP.Hide()
+            end
+            return
+        end
+        wasInspectOpen = true
 
         local inspectFrame = _G.AscensionInspectFrame
         HookInspectUI()
@@ -1585,6 +1604,10 @@ function addon.RestoreInspectorSystem()
     if buildTabWatcher then
         buildTabWatcher:SetScript("OnUpdate", nil)
         buildTabWatcher = nil
+    end
+
+    if renderRetryFrame then
+        renderRetryFrame:SetScript("OnUpdate", nil)
     end
 
     InspectorModule.applied = false

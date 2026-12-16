@@ -509,7 +509,8 @@ function NP.layout.ApplyRetailPlateScale(plateData, isTarget, cfg)
     end
 
     if not plateData or not plateData.plate then return end
-    if plateData._retailScale == scale and plateData._pendingRetailScale == nil then return end
+    local cachedScale = plateData._retailScale or 1
+    if cachedScale == scale and plateData._pendingRetailScale == nil then return end
     NP.layout.SetRetailPlateScale(plateData, scale)
 end
 

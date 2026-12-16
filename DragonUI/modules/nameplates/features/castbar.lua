@@ -2062,23 +2062,36 @@ local function FinalizeCastPlateResult(plateData, confidence, route, sourceGUID,
     return plateData, confidence, route
 end
 
+local cachedPlayerGUID
+local function GetCachedPlayerGUID()
+    if not cachedPlayerGUID then
+        cachedPlayerGUID = UnitGUID("player")
+    end
+    return cachedPlayerGUID
+end
+
 local function WarmupCastSourceGUID(sourceGUID, sourceName, sourceFlags, event, cfg)
     if not sourceGUID then return end
     if event and not CLEU_WARMUP_EVENTS[event] then
         return
     end
+    -- Already bound to a live visible plate: skip expensive warmup scans.
+    local bound = NP.state.GUIDToPlate[sourceGUID]
+    if bound and IsVisiblePlate(bound) then
+        return
+    end
+    local now = GetTime and GetTime() or 0
+    local nextAt = CLEU_GUID_WARMUP_AT[sourceGUID] or 0
+    if now < nextAt then
+        return
+    end
+    local cooldown = C.CAST_WARMUP_COOLDOWN or 1.0
+    CLEU_GUID_WARMUP_AT[sourceGUID] = now + cooldown
     -- Hybrid: this GUID's player/NPC nature drives the effective mode below.
     CurrentCastSourceIsPlayer = IsPlayerUnitFlags(sourceFlags)
     if ShouldRequireHostileReaction(cfg) and not IsHostileCombatLogFlags(sourceFlags) then
         return
     end
-    local now = GetTime and GetTime() or 0
-    local cooldown = C.CAST_WARMUP_COOLDOWN or 1.0
-    local nextAt = CLEU_GUID_WARMUP_AT[sourceGUID] or 0
-    if now < nextAt then
-        return
-    end
-    CLEU_GUID_WARMUP_AT[sourceGUID] = now + cooldown
 
     local plateData, confidence, route = FindPlateForCastSource(sourceGUID, sourceName, sourceFlags, cfg)
     plateData, confidence, route = FinalizeCastPlateResult(plateData, confidence, route, sourceGUID, cfg)
@@ -2802,7 +2815,7 @@ function NP.castbar.HandleCombatLogCastBreak(timestamp, event, sourceGUID, sourc
     local cfg = NP.config.GetCfg()
 
     if event == "SPELL_CAST_START" or event == "SPELL_CAST_SUCCESS" then
-        if sourceGUID and sourceGUID ~= UnitGUID("player") then
+        if sourceGUID and sourceGUID ~= GetCachedPlayerGUID() then
             RecordCastStart(sourceGUID, sourceName, tonumber(spellId), event == "SPELL_CAST_SUCCESS")
         end
         return
@@ -2864,7 +2877,7 @@ function NP.castbar.CastMonitorOnCombatLog(timestamp, event, sourceGUID, sourceN
         if ShouldRequireHostileReaction(cfg) and not IsHostileCombatLogFlags(sourceFlags) then
             return
         end
-        if sourceGUID == UnitGUID("player") then return end
+        if sourceGUID == GetCachedPlayerGUID() then return end
         if NP.config.HidePetCasts(cfg) and IsPetOrGuardianFlags(sourceFlags) then return end
         if IsPlayersOnlyMonitor(cfg) and not IsPlayerUnitFlags(sourceFlags) then return end
 
@@ -2958,7 +2971,7 @@ function NP.castbar.CastMonitorOnCombatLog(timestamp, event, sourceGUID, sourceN
 
     -- Opportunistically warm GUID->plate ownership from non-cast CLEU events
     -- so SPELL_CAST_START can resolve off-target mobs without prior hover/target.
-    local playerGUID = UnitGUID("player")
+    local playerGUID = GetCachedPlayerGUID()
     if sourceGUID and sourceGUID ~= playerGUID then
         WarmupCastSourceGUID(sourceGUID, sourceName, sourceFlags, event, cfg)
     end

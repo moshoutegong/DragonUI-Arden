@@ -209,6 +209,8 @@ end
 
 local function collectTimers(blocks)
     if not GetQuestTimers then return end
+    local first = GetQuestTimers()
+    if not first then return end
     for i, seconds in ipairs({ GetQuestTimers() }) do
         local index = GetQuestIndexForTimer(i)
         if index and index > 0 then
@@ -492,7 +494,7 @@ local function afterWatchFrameUpdate()
     if ourMapOpen() then return end
     for _, block in ipairs(blockPool) do
         if block:IsShown() and block.questID and not block.poi and findPOI(block.questID) then
-            OT.Refresh()
+            OT.QueueRefresh()
             return
         end
     end
@@ -584,6 +586,10 @@ local function acquireLine(block, index)
     return line
 end
 
+local function rowHeight(region)
+    return region:GetStringHeight() > LINE_H and MULTI_LINE_H or LINE_H
+end
+
 local function fillBlock(block, data, width, size)
     block.kind = data.kind
     block.watchIndex, block.questLogIndex = data.watchIndex, data.questLogIndex
@@ -613,9 +619,6 @@ local function fillBlock(block, data, width, size)
 
     -- WatchFrame chains its lines with a +FONTSPACING overlap, so a 16px row advances by 14.
     local spacing = (LINE_H - size) / 2
-    local function rowHeight(region)
-        return region:GetStringHeight() > LINE_H and MULTI_LINE_H or LINE_H
-    end
 
     local titleHeight = rowHeight(block.title)
     itemRows = itemRows + (titleHeight == MULTI_LINE_H and 2 or 1)
@@ -657,6 +660,16 @@ end
 -- HEADER
 -- ============================================================================
 
+local function skinHeaderButton(tex, atlas, blend)
+    if not (tex and header and header.toggle and addon.functions and addon.functions.UnpackAtlas) then return end
+    local file, _, _, left, right, top, bottom = addon.functions.UnpackAtlas(atlas)
+    if not file then return end
+    tex:SetTexture(file)
+    tex:SetTexCoord(left, right, top, bottom)
+    tex:SetAllPoints(header.toggle)
+    if blend then tex:SetBlendMode(blend) end
+end
+
 local function refreshHeaderArt(count, width, wide)
     local btnW, btnH = wide and 18 or 13, wide and 19 or 14
 
@@ -678,18 +691,9 @@ local function refreshHeaderArt(count, width, wide)
     header.toggle:SetSize(btnW, btnH)
     local normal = OT.collapsed and "QuestTracker-Expand" or "QuestTracker-Collapse"
     local pushed = OT.collapsed and "QuestTracker-Expand-Pressed" or "QuestTracker-Collapse-Pressed"
-    local function skin(tex, atlas, blend)
-        if not (tex and addon.functions and addon.functions.UnpackAtlas) then return end
-        local file, _, _, left, right, top, bottom = addon.functions.UnpackAtlas(atlas)
-        if not file then return end
-        tex:SetTexture(file)
-        tex:SetTexCoord(left, right, top, bottom)
-        tex:SetAllPoints(header.toggle)
-        if blend then tex:SetBlendMode(blend) end
-    end
-    skin(header.toggle:GetNormalTexture(), normal)
-    skin(header.toggle:GetPushedTexture(), pushed)
-    skin(header.toggle:GetHighlightTexture(), "QuestTracker-Red-Highlight", "ADD")
+    skinHeaderButton(header.toggle:GetNormalTexture(), normal)
+    skinHeaderButton(header.toggle:GetPushedTexture(), pushed)
+    skinHeaderButton(header.toggle:GetHighlightTexture(), "QuestTracker-Red-Highlight", "ADD")
 end
 
 -- ============================================================================
@@ -724,7 +728,27 @@ local function screenRoom(least)
     return center and 2 * math.min(center - floor, ceiling - center)
 end
 
+local refreshDriver = CreateFrame("Frame")
+local refreshPending = false
+local function onRefreshDriverTick(self)
+    self:SetScript("OnUpdate", nil)
+    if not refreshPending then return end
+    refreshPending = false
+    OT.Refresh()
+end
+
+-- Coalesce bursts of QUEST_LOG_UPDATE / QUEST_POI_UPDATE / WORLD_MAP_UPDATE / WatchFrame_Update
+-- into a single rebuild on the next frame.
+function OT.QueueRefresh()
+    if not (frame and content and OT.enabled) then return end
+    if refreshPending then return end
+    refreshPending = true
+    refreshDriver:SetScript("OnUpdate", onRefreshDriverTick)
+end
+
 function OT.Refresh()
+    refreshPending = false
+    refreshDriver:SetScript("OnUpdate", nil)
     if not (frame and content and OT.enabled) then return end
     local blocks = collect()
     local width, lineWidth, wide = trackerMetrics()
@@ -908,7 +932,7 @@ local function build()
     -- drive WorldMapFrame_UpdateMap from our own execution and block the blob frame in combat.
     events:RegisterEvent("WORLD_MAP_UPDATE")
     events:RegisterEvent("QUEST_POI_UPDATE")
-    events:SetScript("OnEvent", OT.Refresh)
+    events:SetScript("OnEvent", OT.QueueRefresh)
 
     if WatchFrame_Update then hooksecurefunc("WatchFrame_Update", afterWatchFrameUpdate) end
     -- The map's own pick reaches the tracker's buttons too (WorldMapFrame_SelectQuestFrame).
@@ -930,14 +954,14 @@ local function build()
 
     -- The options panel calls this straight through when the "wider quest tracker" box is flipped.
     if WatchFrame_SetWidth then
-        hooksecurefunc("WatchFrame_SetWidth", function() OT.Refresh() end)
+        hooksecurefunc("WatchFrame_SetWidth", OT.QueueRefresh)
     end
 
     -- Tracking from the quest log or the achievement UI fires nothing we can listen for on this
     -- client, so the calls themselves are the signal.
     for _, name in ipairs({ "AddQuestWatch", "RemoveQuestWatch",
                             "AddTrackedAchievement", "RemoveTrackedAchievement" }) do
-        if _G[name] then hooksecurefunc(name, function() OT.Refresh() end) end
+        if _G[name] then hooksecurefunc(name, OT.QueueRefresh) end
     end
 end
 
@@ -1012,17 +1036,34 @@ end
 
 -- Rows and badges are buttons sitting on the frame, so they steal its OnEnter unless the engine
 -- knows about them too. Re-fed after every paint because the pool grows.
+local hoverFramesScratch = {}
 syncFadeHoverFrames = function()
     if not (addon.VisibilityFade and addon.VisibilityFade.AddHoverFrames) then return end
-    local found = {}
+    local count = 0
     for _, block in ipairs(blockPool) do
-        found[#found + 1] = block
-        if block.badge then found[#found + 1] = block.badge end
-        if block.poi then found[#found + 1] = block.poi end
+        count = count + 1
+        hoverFramesScratch[count] = block
+        if block.badge then
+            count = count + 1
+            hoverFramesScratch[count] = block.badge
+        end
+        if block.poi then
+            count = count + 1
+            hoverFramesScratch[count] = block.poi
+        end
     end
-    for button in pairs(itemOwner) do found[#found + 1] = button end
-    if header then found[#found + 1] = header.toggle end
-    if #found > 0 then addon.VisibilityFade.AddHoverFrames("questtracker", found) end
+    for button in pairs(itemOwner) do
+        count = count + 1
+        hoverFramesScratch[count] = button
+    end
+    if header then
+        count = count + 1
+        hoverFramesScratch[count] = header.toggle
+    end
+    for i = count + 1, #hoverFramesScratch do
+        hoverFramesScratch[i] = nil
+    end
+    if count > 0 then addon.VisibilityFade.AddHoverFrames("questtracker", hoverFramesScratch) end
 end
 
 function OT.Enable()

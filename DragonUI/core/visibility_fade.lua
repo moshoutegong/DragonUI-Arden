@@ -237,16 +237,42 @@ local function EvaluatePollHover(key, entry)
     end
 end
 
-local function StartHoverPoller(key, entry)
-    if entry.poller then return end
-    entry.poller = CreateFrame("Frame")
-    entry.pollElapsed = 0
-    entry.poller:SetScript("OnUpdate", function(self, elapsed)
-        entry.pollElapsed = entry.pollElapsed + elapsed
-        if entry.pollElapsed < POLL_INTERVAL then return end
-        entry.pollElapsed = 0
+-- Single shared hover poller across all clickThrough/pollHover registrations
+-- instead of one OnUpdate frame per UI element.
+local sharedPollerFrame = CreateFrame("Frame")
+local sharedPollerElapsed = 0
+local sharedPollerActive = false
+local polledEntries = {}
+
+local function SharedHoverPollerOnUpdate(self, elapsed)
+    sharedPollerElapsed = sharedPollerElapsed + elapsed
+    if sharedPollerElapsed < POLL_INTERVAL then return end
+    sharedPollerElapsed = 0
+    if not next(polledEntries) then
+        self:SetScript("OnUpdate", nil)
+        sharedPollerActive = false
+        return
+    end
+    for key, entry in pairs(polledEntries) do
         EvaluatePollHover(key, entry)
-    end)
+    end
+end
+
+local function StartHoverPoller(key, entry)
+    polledEntries[key] = entry
+    if not sharedPollerActive then
+        sharedPollerElapsed = 0
+        sharedPollerActive = true
+        sharedPollerFrame:SetScript("OnUpdate", SharedHoverPollerOnUpdate)
+    end
+end
+
+local function StopHoverPoller(key)
+    polledEntries[key] = nil
+    if sharedPollerActive and not next(polledEntries) then
+        sharedPollerFrame:SetScript("OnUpdate", nil)
+        sharedPollerActive = false
+    end
 end
 
 -- hoverFrames defaults to {frame}; enableMouse defaults true (pass false for secure/native-hover frames).
@@ -326,7 +352,7 @@ function VF.Unregister(key)
         hoverTimers[key] = nil
     end
     if entry.driver then entry.driver:SetScript("OnUpdate", nil) end
-    if entry.poller then entry.poller:SetScript("OnUpdate", nil) end
+    StopHoverPoller(key)
     ApplyAlpha(entry, 1)
     registry[key] = nil
 end

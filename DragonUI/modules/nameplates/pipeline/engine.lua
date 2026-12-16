@@ -488,12 +488,18 @@ local function EngineOnUpdate(_, elapsed)
     if NP.module.mouseoverPlate and NP.module.mouseoverPlate ~= NP.module.targetPlate then
         NP.discovery.ReassertHotChrome(NP.module.mouseoverPlate)
     end
-    for _, pd in pairs(NP.module.plates) do
-        local pl = pd.plate
-        if pl and pl.IsShown and pl:IsShown() then
-            NP.discovery.ReassertNativeFontChrome(pd)
-            -- Reassert native health-bar hide (cheap SetAlpha or texture-only if bar-compat on).
-            NP.native_style.NeutralizeStatusBarVisual(pd.healthBar)
+
+    NP.module._chromeReassertElapsed = (NP.module._chromeReassertElapsed or 0) + elapsed
+    local chromeDue = NP.module._chromeReassertElapsed >= 0.05
+    if chromeDue then
+        NP.module._chromeReassertElapsed = 0
+        for _, pd in pairs(NP.module.plates) do
+            local pl = pd.plate
+            if pl and pl.IsShown and pl:IsShown() then
+                NP.discovery.ReassertNativeFontChrome(pd)
+                -- Reassert native health-bar hide (cheap SetAlpha or texture-only if bar-compat on).
+                NP.native_style.NeutralizeStatusBarVisual(pd.healthBar)
+            end
         end
     end
 
@@ -534,8 +540,12 @@ local host = NP.module.comboTargetPlate._comboHost
         NP.layout.FlushPendingPlateLayout()
     end
 
-    -- 5. Stacking and clamping.
-    NP.layout.UpdateStacking()
+    -- 5. Stacking and clamping (throttled to ~30 Hz; avoids O(N^2) work every frame).
+    NP.module._stackingElapsed = (NP.module._stackingElapsed or 0) + elapsed
+    if NP.module._stackingElapsed >= 0.033 then
+        NP.module._stackingElapsed = 0
+        NP.layout.UpdateStacking()
+    end
 
     -- 6. Depth sort (50ms throttle).
     NP.layout.UpdateDepthOrdering(elapsed)

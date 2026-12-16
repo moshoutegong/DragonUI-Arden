@@ -203,11 +203,18 @@ local function FindTargetByAlphaFingerprint()
     return found
 end
 
+local CONTEXT_MISS_RETRY_INTERVAL = 0.1
+local lastTargetMissGUID = nil
+local lastTargetMissAt = 0
+local lastFocusMissGUID = nil
+local lastFocusMissAt = 0
+
 function identity.UpdateTargetContext()
     NP.module.targetGUID = UnitGUID("target")
 
     if not UnitExists("target") then
         NP.module.targetPlate = nil
+        lastTargetMissGUID = nil
         return nil
     end
 
@@ -219,7 +226,26 @@ function identity.UpdateTargetContext()
         and NP.state.GetPlateGUID(cachedTarget) == targetGUID
         and cachedTarget.plate and cachedTarget.plate.IsShown and cachedTarget.plate:IsShown()
         and identity.UnitNameMatchesPlate("target", cachedTarget) then
+        lastTargetMissGUID = nil
         return cachedTarget
+    end
+
+    -- Check O(1) GUID map before throttling a full plate scan.
+    if targetGUID then
+        local known = NP.state.GUIDToPlate[targetGUID]
+        if known and known.plate and known.plate.IsShown and known.plate:IsShown()
+            and identity.UnitNameMatchesPlate("target", known) then
+            NP.module.targetPlate = known
+            lastTargetMissGUID = nil
+            return known
+        end
+    end
+
+    -- When target nameplate is off-screen, throttle repeated full-plate miss scans to 10Hz.
+    local now = GetTime and GetTime() or 0
+    if targetGUID and targetGUID == lastTargetMissGUID and (now - lastTargetMissAt) < CONTEXT_MISS_RETRY_INTERVAL then
+        NP.module.targetPlate = nil
+        return nil
     end
 
     local unique = identity.FindUniquePlateForUnit("target")
@@ -239,6 +265,7 @@ function identity.UpdateTargetContext()
 
     if unique then
         NP.module.targetPlate = unique
+        lastTargetMissGUID = nil
         -- Bind GUID; SetPlateGUID evicts stale owners on recycled plates.
         if targetGUID and NP.state.GetPlateGUID(unique) ~= targetGUID then
             NP.state.SetPlateGUID(unique, targetGUID, {
@@ -250,6 +277,8 @@ function identity.UpdateTargetContext()
     end
 
     NP.module.targetPlate = nil
+    lastTargetMissGUID = targetGUID
+    lastTargetMissAt = now
     return nil
 end
 
@@ -318,6 +347,7 @@ function identity.UpdateFocusContext()
 
     if not UnitExists("focus") then
         NP.module.focusPlate = nil
+        lastFocusMissGUID = nil
         return nil
     end
 
@@ -329,13 +359,22 @@ function identity.UpdateFocusContext()
         if bound and bound.plate and bound.plate.IsShown and bound.plate:IsShown()
             and identity.UnitNameMatchesPlate("focus", bound) then
             NP.module.focusPlate = bound
+            lastFocusMissGUID = nil
             return bound
         end
+    end
+
+    -- When focus nameplate is off-screen, throttle repeated full-plate miss scans to 10Hz.
+    local now = GetTime and GetTime() or 0
+    if focusGUID and focusGUID == lastFocusMissGUID and (now - lastFocusMissAt) < CONTEXT_MISS_RETRY_INTERVAL then
+        NP.module.focusPlate = nil
+        return nil
     end
 
     local matched = identity.FindPlateForUnit("focus", true)
     if matched then
         NP.module.focusPlate = matched
+        lastFocusMissGUID = nil
         if focusGUID and NP.state.GetPlateGUID(matched) ~= focusGUID then
             NP.state.SetPlateGUID(matched, focusGUID, {
                 source = "TOKEN_FOCUS",
@@ -346,6 +385,8 @@ function identity.UpdateFocusContext()
     end
 
     NP.module.focusPlate = nil
+    lastFocusMissGUID = focusGUID
+    lastFocusMissAt = now
     return nil
 end
 
@@ -1013,16 +1054,20 @@ for i = 1, 40 do
 end
 
 local function ForEachGroupTargetUnit(callback)
-    for i = 1, GetNumPartyMembers() do
-        local unit = GROUP_TARGET_TOKENS_PARTY[i] or ("party" .. i .. "target")
-        if UnitExists(unit) then
-            callback(unit)
+    local numRaid = GetNumRaidMembers() or 0
+    if numRaid > 0 then
+        for i = 1, numRaid do
+            local unit = GROUP_TARGET_TOKENS_RAID[i] or ("raid" .. i .. "target")
+            if UnitExists(unit) then
+                callback(unit)
+            end
         end
-    end
-    for i = 1, GetNumRaidMembers() do
-        local unit = GROUP_TARGET_TOKENS_RAID[i] or ("raid" .. i .. "target")
-        if UnitExists(unit) then
-            callback(unit)
+    else
+        for i = 1, GetNumPartyMembers() or 0 do
+            local unit = GROUP_TARGET_TOKENS_PARTY[i] or ("party" .. i .. "target")
+            if UnitExists(unit) then
+                callback(unit)
+            end
         end
     end
 end
@@ -1078,6 +1123,35 @@ end
 
 -- A raid mostly shares a few targets: fingerprint each mob against the plates once per pass.
 local groupTargetSeen = {}
+local groupTargetTapEnabled = false
+
+local function ProcessGroupTargetUnit(unit)
+    local guid = UnitGUID(unit)
+    if guid then
+        if groupTargetSeen[guid] then
+            return
+        end
+        groupTargetSeen[guid] = true
+    end
+    if groupTargetTapEnabled then
+        NP.tap.UpdateFromUnit(unit)
+    end
+    local owner = identity.FindPlateForUnit(unit)
+    if owner then
+        owner._matchedCastUnit = unit
+        if not NP.state.GetPlateGUID(owner) then
+            if guid then
+                NP.state.SetPlateGUID(owner, guid, {
+                    source = "GROUP_TARGET",
+                    confidence = C.GUID_CONFIDENCE.GROUP_TARGET,
+                })
+            end
+        end
+        if groupTargetTapEnabled and NP.engine and NP.engine.QueuePlate then
+            NP.engine.QueuePlate(owner, NP.engine.Callbacks.OnUpdateHealth)
+        end
+    end
+end
 
 function identity.RefreshGroupTargetMatches()
     NP.module._groupTargetMatchDirty = nil
@@ -1088,34 +1162,8 @@ function identity.RefreshGroupTargetMatches()
         end
     end
     wipe(groupTargetSeen)
-    local tapEnabled = NP.tap and NP.tap.IsEnabled()
-    ForEachGroupTargetUnit(function(unit)
-        local guid = UnitGUID(unit)
-        if guid then
-            if groupTargetSeen[guid] then
-                return
-            end
-            groupTargetSeen[guid] = true
-        end
-        if tapEnabled then
-            NP.tap.UpdateFromUnit(unit)
-        end
-        local owner = identity.FindPlateForUnit(unit)
-        if owner then
-            owner._matchedCastUnit = unit
-            if not NP.state.GetPlateGUID(owner) then
-                if guid then
-                    NP.state.SetPlateGUID(owner, guid, {
-                        source = "GROUP_TARGET",
-                        confidence = C.GUID_CONFIDENCE.GROUP_TARGET,
-                    })
-                end
-            end
-            if tapEnabled and NP.engine and NP.engine.QueuePlate then
-                NP.engine.QueuePlate(owner, NP.engine.Callbacks.OnUpdateHealth)
-            end
-        end
-    end)
+    groupTargetTapEnabled = (NP.tap and NP.tap.IsEnabled()) and true or false
+    ForEachGroupTargetUnit(ProcessGroupTargetUnit)
 end
 
 -- Per-frame context transitions (engine).

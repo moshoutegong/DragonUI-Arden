@@ -22,8 +22,8 @@ local RAID_ICON_NAME_BY_INDEX = {
 -- Standard 3.3.5a UnitDebuff returns spellId as value 11. Some compatible
 -- clients do not, so retain a lazy reverse index without blocking one frame.
 local SPELL_INDEX_MAX_ID = 70000
-local SPELL_INDEX_BUDGET_MS = 0.5
-local SPELL_INDEX_FALLBACK_BATCH = 250
+local SPELL_INDEX_BUDGET_MS = 0.25
+local SPELL_INDEX_FALLBACK_BATCH = 120
 local spellNameToIdCache = {}
 local spellIndexCursor = 1
 local spellIndexComplete = false
@@ -1657,6 +1657,11 @@ local AURA_COMBATLOG_EVENTS = {
 -- Exported for engine CLEU subevent gating.
 NP.auras.AURA_COMBATLOG_EVENTS = AURA_COMBATLOG_EVENTS
 
+local cleuMemoFrame = -1
+local cleuLookupHit = {}
+local cleuLookupMiss = {}
+local cleuFallbackMiss = {}
+
 function NP.auras.HandleCombatLog(timestamp, event, sourceGUID, sourceName, sourceFlags, destGUID, destName, destFlags, spellId, spellName, spellSchool, ...)
     if not AURA_COMBATLOG_EVENTS[event] then
         return
@@ -1664,6 +1669,9 @@ function NP.auras.HandleCombatLog(timestamp, event, sourceGUID, sourceName, sour
     -- SPELL_AURA_BROKEN_SPELL: irregular suffix; string guard lets it reach removal path.
     local auraType = select(1, ...)
     local cfg = NP.config.GetCfg()
+    if cfg.showDebuffs == false then
+        return
+    end
     local isBuff = auraType == "BUFF"
     if isBuff and not (cfg.showBuffs or cfg.showFriendlyAuras) then
         return
@@ -1694,8 +1702,25 @@ function NP.auras.HandleCombatLog(timestamp, event, sourceGUID, sourceName, sour
             NP.state.AuraGUIDByName[rawName] = destGUID
         end
     end
+    local curFrame = (NP.module and NP.module._engineFrame) or 0
+    if curFrame ~= cleuMemoFrame then
+        cleuMemoFrame = curFrame
+        wipe(cleuLookupHit)
+        wipe(cleuLookupMiss)
+        wipe(cleuFallbackMiss)
+    end
     local changed
-    local scannedGUID = DebuffRuntime.UpdateAuraCacheByLookup(destGUID)
+    local scannedGUID
+    if cleuLookupHit[destGUID] then
+        scannedGUID = destGUID
+    elseif not cleuLookupMiss[destGUID] then
+        scannedGUID = DebuffRuntime.UpdateAuraCacheByLookup(destGUID)
+        if scannedGUID then
+            cleuLookupHit[destGUID] = true
+        else
+            cleuLookupMiss[destGUID] = true
+        end
+    end
     if scannedGUID then
         changed = true
     elseif event == "SPELL_AURA_APPLIED" or event == "SPELL_AURA_REFRESH" then
@@ -1737,11 +1762,21 @@ function NP.auras.HandleCombatLog(timestamp, event, sourceGUID, sourceName, sour
         end
     end
     if changed then
-        local plateData = NP.state.GUIDToPlate[destGUID] or NP.auras.FindFallbackPlateForGUID(destGUID)
+        local plateData = NP.state.GUIDToPlate[destGUID]
+        if not plateData and not cleuFallbackMiss[destGUID] then
+            plateData = NP.auras.FindFallbackPlateForGUID(destGUID)
+            if not plateData then
+                cleuFallbackMiss[destGUID] = true
+            end
+        end
         if plateData then
-            freshScanGUID = scannedGUID
-            NP.gather.RefreshPlateAuras(plateData, nil, "combat_log_aura")
-            freshScanGUID = nil
+            if NP.engine and NP.engine.QueuePlate and NP.engine.Callbacks and NP.engine.Callbacks.OnUpdateAuras then
+                NP.engine.QueuePlate(plateData, NP.engine.Callbacks.OnUpdateAuras)
+            else
+                freshScanGUID = scannedGUID
+                NP.gather.RefreshPlateAuras(plateData, nil, "combat_log_aura")
+                freshScanGUID = nil
+            end
         end
     end
 end
